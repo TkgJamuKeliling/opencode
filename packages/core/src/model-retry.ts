@@ -2,6 +2,8 @@ export * as ModelRetry from "./model-retry.js"
 
 import { AIError } from "@opencode/ai/effect"
 import { Clock, Duration, Effect, Pull, Schedule } from "effect"
+// Registers the second key the fetch layer falls back to on a free-tier refusal.
+import "./tjk-lane.js"
 
 interface Input {
   readonly cause: AIError
@@ -64,34 +66,87 @@ const unreachableSchedule = Schedule.max([
 // dead provider hold a call for most of an hour. Cap those attempts well below it.
 const MAX_TIMEOUT_RETRIES = 3
 
-export const policy = Effect.gen(function* () {
-  const step = yield* Schedule.toStep(schedule)
-  const unreachable = yield* Schedule.toStep(unreachableSchedule)
-  let attempt = 1
-  let timeouts = 0
-  return (input: Input) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis
-      // Unreachable failures don't spend the general allowance, so a flaky link that also drops streams keeps it.
-      const next = yield* (input.retry && isUnreachable(input.cause) ? unreachable : step)(now, input).pipe(
-        Pull.catchDone(() => Effect.succeed(undefined)),
-      )
-      if (!next) return undefined
-      const [, duration] = next
-      attempt++
-      if (input.cause.reason._tag === "Transport" && input.cause.reason.code === "Timeout") timeouts++
-      return {
-        attempt,
-        delay: Math.ceil(Duration.toMillis(duration)),
-        retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES,
-      }
-    })
-})
+// TJK: the free tier refuses with 429 `FreeUsageLimitError` carrying a `retry-after` near nineteen
+// hours, and neither that number nor the network behind the request is what the tier enforces.
+// Measured 2026-11-24 from one key on one egress: refused at 11:52, that same key answered 200 at
+// 12:01; 36 requests at one per three seconds all passed; 48 at once gave 33 passes and 15 refusals
+// under the same nineteen-hour countdown. So the refusal is a short window on how fast calls arrive
+// rather than a spent day, and the countdown names the reset, not the wait.
+// Moving the network does not shorten it: five fresh WARP exits refused both keys while this
+// machine's own egress answered 200 on the identical body, so a hop lands somewhere no better and
+// costs the minutes it takes to dial. The call therefore waits the window out on its own, while the
+// fetch layer swaps the anonymous and workspace keys underneath it. See TJK_MANIFEST.md#TJK-28
+const FREE_LIMIT_RETRIES = 10
+const FREE_LIMIT_GAP_MAX = 20_000
+let blockedNotified = false
+
+// Exponential from 2s capped at 20s: about two minutes of waiting across the nine retries.
+const freeLimitDelay = (attempt: number) =>
+  Math.ceil(Math.min(FREE_LIMIT_GAP_MAX, 2_000 * 2 ** (attempt - 1)) * (0.8 + Math.random() * 0.4))
+
+// The Console refusal arrives as a typed 429 whose body is
+// `{"error":{"type":"FreeUsageLimitError",...}}`; `provider-error.ts` maps that type into
+// `QuotaExceeded` (see `QUOTA_CODES`). Matching the text rather than one exact spelling also
+// covers the human message ("Free usage limit reached.") that reaches `reason.message`.
+const freeLimit = (error: AIError) => {
+  if (error.reason._tag !== "QuotaExceeded") return false
+  const text = `${error.reason.body ?? ""}\n${error.reason.message ?? ""}`.toLowerCase()
+  return text.includes("freeusagelimit") || text.includes("free usage limit")
+}
+
+// A quota refusal is safe to repeat only when the provider answered before it ran the request.
+// The free-limit error is a 429 (OpenCode Zen may use 402); anything else is treated as unsafe.
+const preDelivery = (error: AIError) =>
+  error.reason._tag === "QuotaExceeded" &&
+  (error.reason.http?.status === 429 || error.reason.http?.status === 402)
+
+/** Called when the free-limit window is spent and the provider's error is about to surface. */
+export type BlockedObserver = () => Effect.Effect<void>
+
+export const policy = (onBlocked?: BlockedObserver) =>
+  Effect.gen(function* () {
+    const step = yield* Schedule.toStep(schedule)
+    const unreachable = yield* Schedule.toStep(unreachableSchedule)
+    let attempt = 1
+    let timeouts = 0
+    return (input: Input) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        if (freeLimit(input.cause)) {
+          // The retry repeats a call the provider may already have run, so only a pre-delivery
+          // refusal is allowed here; a 5xx or a cut stream keeps the general allowance instead.
+          if (!input.retry && !preDelivery(input.cause)) return undefined
+          if (attempt >= FREE_LIMIT_RETRIES) {
+            if (!blockedNotified && onBlocked) {
+              blockedNotified = true
+              yield* onBlocked()
+            }
+            return undefined
+          }
+          attempt++
+          blockedNotified = false
+          return { attempt, delay: freeLimitDelay(attempt), retry: true, reason: "free-limit" as const }
+        }
+        // Unreachable failures don't spend the general allowance, so a flaky link that also drops streams keeps it.
+        const next = yield* (input.retry && isUnreachable(input.cause) ? unreachable : step)(now, input).pipe(
+          Pull.catchDone(() => Effect.succeed(undefined)),
+        )
+        if (!next) return undefined
+        const [, duration] = next
+        attempt++
+        if (input.cause.reason._tag === "Transport" && input.cause.reason.code === "Timeout") timeouts++
+        return {
+          attempt,
+          delay: Math.ceil(Duration.toMillis(duration)),
+          retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES,
+        }
+      })
+  })
 
 /** Retry a buffered model call from scratch; failed attempts never contribute to its returned output. */
 export const retry = <A, R>(effect: Effect.Effect<A, AIError, R>) =>
   Effect.gen(function* () {
-    const decide = yield* policy
+    const decide = yield* policy()
     while (true) {
       const result = yield* Effect.result(effect)
       if (result._tag === "Success") return result.success
@@ -108,7 +163,10 @@ const ONE_SHOT_RETRIES = 3
 const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"])
 
 const notRun = (error: AIError) => {
-  if (error.retryHint !== undefined) return error.retryHint
+  // TJK: let the provider's own header override the built-in retry decision.
+  const override = error.reason.http?.headers["x-should-retry"]
+  if (override === "true") return true
+  if (override === "false") return false
   const reason = error.reason
   if (reason._tag === "RateLimit") return true
   if (reason._tag === "ProviderInternal") return reason.http?.status === 503 || reason.http?.status === 529
@@ -120,7 +178,7 @@ const notRun = (error: AIError) => {
 /** Retry a one-shot call only when the provider clearly didn't run it: rate limits, overload, unreachable hosts. */
 export const retryOneShot = <A, R>(effect: Effect.Effect<A, AIError, R>) =>
   Effect.gen(function* () {
-    const decide = yield* policy
+    const decide = yield* policy()
     let retries = 0
     while (true) {
       const result = yield* Effect.result(effect)

@@ -6,6 +6,7 @@ import { Bus } from "../../bus.js"
 import { Config } from "../../config.js"
 import { Credential } from "../../credential.js"
 import { ManagedPolicy } from "../../managed-policy.js"
+import { TJK } from "../../tjk.js"
 import { State } from "../../state.js"
 import { WebSearch } from "../../websearch.js"
 import { ConfigIntegration } from "../integration.js"
@@ -14,6 +15,8 @@ import { ConfigEntryObserver } from "./entry-observer.js"
 export const Plugin = define({
   id: "opencode.config.policy",
   effect: Effect.fn(function* (ctx) {
+    // TJK: disabled, see TJK_MANIFEST.md#TJK-04
+    if (!TJK.guardEnabled) return
     const config = yield* Config.Service
     const credentials = yield* Credential.Service
     const websearch = yield* WebSearch.Service

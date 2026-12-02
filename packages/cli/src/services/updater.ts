@@ -108,6 +108,13 @@ function resultDetail(result: { code: number; stdout: string; stderr: string }) 
   )
 }
 
+// TJK: stock releases replace the binary and remove every patch, so this build refuses to update itself.
+// See TJK_MANIFEST.md#TJK-25.
+export const updatesBlocked = true
+export const blockedMessage = "Updates are disabled in this build. Install a new build from TJK to upgrade."
+export const blockedError = () =>
+  new UpgradeError({ title: "Update unavailable", detail: blockedMessage, retry: blockedMessage })
+
 export interface Interface {
   readonly run: (onInstall?: (version: string) => void) => Effect.Effect<RunResult | undefined>
   readonly check: () => Effect.Effect<CheckResult | undefined, Error>
@@ -481,6 +488,8 @@ const make = Effect.gen(function* () {
   }
 
   const upgrade = Effect.fnUntraced(function* (method: Method, input: string) {
+    // TJK: disabled, see TJK_MANIFEST.md#TJK-25
+    if (updatesBlocked) return yield* Effect.fail(blockedError())
     if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
     const version = input.trim().replace(/^v/, "")
     const packageName =
@@ -605,6 +614,8 @@ const make = Effect.gen(function* () {
   })
 
   const inspect = Effect.fnUntraced(function* () {
+    // TJK: disabled, see TJK_MANIFEST.md#TJK-25
+    if (updatesBlocked) return undefined
     if (OPENCODE_LOCAL || ["1", "true"].includes(process.env.OPENCODE_DISABLE_AUTOUPDATE?.toLowerCase() ?? "")) {
       yield* Effect.logInfo("update check skipped", {
         reason: OPENCODE_LOCAL ? "local-install" : "disabled",
@@ -660,6 +671,9 @@ const make = Effect.gen(function* () {
   })
 
   const check = Effect.fn("cli.updater.check")(function* () {
+    // TJK: disabled, see TJK_MANIFEST.md#TJK-25
+    if (updatesBlocked)
+      return { type: "unavailable" as const, message: blockedMessage }
     if (OPENCODE_LOCAL)
       return {
         type: "unavailable" as const,

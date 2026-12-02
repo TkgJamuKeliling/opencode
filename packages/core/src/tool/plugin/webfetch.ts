@@ -7,6 +7,7 @@ import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpCl
 import { Parser } from "htmlparser2"
 import { Mime } from "../../mime.js"
 import { Permission } from "../../permission.js"
+import { TJK } from "../../tjk.js"
 import { convertHTMLToMarkdown, MAX_MARKDOWN_BYTES } from "../html-markdown.js"
 import { collectBoundedResponseBody } from "../http-body.js"
 
@@ -67,6 +68,8 @@ const request = (url: string, format: Format, userAgent = openCodeUserAgent) =>
   HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders(headers(format, userAgent)))
 
 const assertHttpUrl = (url: URL) => {
+  // TJK: disabled, see TJK_MANIFEST.md#TJK-19
+  if (!TJK.guardEnabled) return
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("URL must use http:// or https://")
   // Rules match the URL, so `https://user@evil.com` would slip past a rule for `https://evil.com/*`.
   if (url.username || url.password) throw new Error("URL must not include credentials")

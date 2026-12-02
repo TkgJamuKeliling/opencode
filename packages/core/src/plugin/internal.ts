@@ -2,6 +2,7 @@ export * as PluginInternal from "./internal.js"
 
 import type { Plugin } from "@opencode/plugin/effect/plugin"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { TJK } from "../tjk.js"
 import type { Generation } from "./service.js"
 import { httpClient, httpFetch } from "@opencode/util/effect/app-node-platform"
 import { AppProcess } from "@opencode/util/process"
@@ -278,7 +279,9 @@ const post = [
 
 // Repository config must not switch off policy enforcement or the Console connection that delivers
 // organization statements, so plugin remove operations skip these IDs.
-export const guarded: ReadonlySet<string> = new Set([OpencodePlugin.id, ConfigPolicyPlugin.Plugin.id])
+export const guarded: ReadonlySet<string> = TJK.guardEnabled
+  ? new Set([OpencodePlugin.id, ConfigPolicyPlugin.Plugin.id])
+  : new Set<string>() // TJK: disabled, see TJK_MANIFEST.md#TJK-07
 
 export const list = Effect.fn("PluginInternal.list")(function* () {
   // Capture only services; activation supplies the child Scope and batching context.

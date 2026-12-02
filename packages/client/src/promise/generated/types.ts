@@ -2262,7 +2262,17 @@ export type TuiToastShow = {
     message: string
     variant: "info" | "success" | "warning" | "error"
     duration?: number | undefined
+    placement?: "overlay" | "footer"
   }
+}
+
+export type TuiToastDismiss = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "tui.toast.dismiss"
+  location?: LocationRef
+  data: {}
 }
 
 export type TuiSessionSelect = {
@@ -3297,6 +3307,7 @@ export type V2Event =
   | TuiPromptAppend
   | TuiCommandExecute
   | TuiToastShow
+  | TuiToastDismiss
   | TuiSessionSelect
   | InstallationUpdated
   | InstallationUpdateAvailable
@@ -4870,6 +4881,7 @@ export type EventSubscribeInput = {
         | "tui.prompt.append"
         | "tui.command.execute"
         | "tui.toast.show"
+        | "tui.toast.dismiss"
         | "tui.session.select"
         | "installation.updated"
         | "installation.update-available"

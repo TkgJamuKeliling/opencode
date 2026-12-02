@@ -29,6 +29,7 @@ import { OpencodePlugin } from "./provider/opencode.js"
 import { PoePlugin } from "./provider/poe.js"
 import { PromptCacheKeyPlugin } from "./provider/prompt-cache-key.js"
 import { SapAICorePlugin } from "./provider/sap-ai-core.js"
+import { TokenharborPlugin } from "./provider/tokenharbor.js"
 import { VLLMPlugin } from "./provider/vllm.js"
 import { XAIPlugin } from "./provider/xai.js"
 import type { PluginInternal } from "./internal.js"
@@ -65,4 +66,5 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   XAIPlugin,
   ZenmuxPlugin,
   ClaudeAgentPlugin,
+  TokenharborPlugin,
 ]

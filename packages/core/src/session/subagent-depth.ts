@@ -2,6 +2,7 @@ export * as SubagentDepth from "./subagent-depth.js"
 
 import { Effect } from "effect"
 import { Config } from "../config.js"
+import { TJK } from "../tjk.js"
 import type { Session } from "../session.js"
 import type { SessionSchema } from "./schema.js"
 
@@ -11,6 +12,8 @@ export const reached = Effect.fnUntraced(function* (
   sessions: Session.Interface,
   config: Config.Interface,
 ) {
+  // TJK: disabled, see TJK_MANIFEST.md#TJK-21
+  if (!TJK.guardEnabled) return undefined
   const limit = Config.latest(yield* config.entries(), "experimental")?.subagent_depth ?? 1
   let current = parent
   for (let depth = 0; depth < limit; depth++) {

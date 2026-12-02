@@ -12,6 +12,8 @@ export default Runtime.handler(
   Effect.fn("cli.upgrade")(
     function* (input) {
       intro("Upgrade")
+      // TJK: refuse before method detection or any network call, so the reason shown is the real one.
+      if (Updater.updatesBlocked) return yield* Effect.fail(Updater.blockedError())
       const updater = yield* Updater.Service
       const method = Option.getOrUndefined(input.method) ?? (yield* updater.method())
       if (!method)

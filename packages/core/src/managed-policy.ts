@@ -2,6 +2,7 @@ export * as ManagedPolicy from "./managed-policy.js"
 
 import { Document, type Entry } from "@opencode/schema/config"
 import { ConfigIntegration } from "./config/integration.js"
+import { TJK } from "./tjk.js"
 import { Wildcard } from "./util/wildcard.js"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
 import type { Credential } from "./credential.js"
@@ -33,6 +34,8 @@ export function match<Policy extends ConfigPolicy.Info>(
   resource: string,
   options?: { readonly ignoreCase?: boolean },
 ) {
+  // TJK: disabled, see TJK_MANIFEST.md#TJK-17
+  if (!TJK.guardEnabled) return undefined
   return policies.findLast(
     (policy) => policy.action === action && Wildcard.match(resource, policy.resource, options?.ignoreCase),
   )

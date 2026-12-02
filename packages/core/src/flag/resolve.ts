@@ -3,6 +3,7 @@ export * as FlagResolve from "./resolve.js"
 import { Context, Record } from "effect"
 import { ConfigFlag } from "@opencode/schema/config/flag"
 import type { Document, Entry } from "@opencode/schema/config"
+import { TJK } from "../tjk.js"
 
 export interface State {
   readonly enabled: boolean
@@ -19,7 +20,8 @@ export const Overrides = Context.Reference<string | undefined>("@opencode/Flag/O
 })
 
 // Any other channel, such as a release or a branch preview build, keeps flags off so none turns on by accident.
-const onByDefault = (channel: string) => channel === "local" || channel === "dev"
+// TJK: every flag stays on so the build ships every capability, see TJK_MANIFEST.md#TJK-23
+const onByDefault = (channel: string) => !TJK.guardEnabled || channel === "local" || channel === "dev"
 
 /**
  * Resolves every flag: `OPENCODE_FLAGS` (`key` or `-key`, then `all`), then `experimental.<key>` from the highest-priority

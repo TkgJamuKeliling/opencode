@@ -7,6 +7,7 @@ import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
 import path from "path"
 import { Permission } from "../permission.js"
+import { TJK } from "../tjk.js"
 
 const plan = Agent.ID.make("plan")
 
@@ -29,10 +30,13 @@ export const Plugin = define({
         item.name = Agent.Name.make("Plan")
         item.description = "Read-only agent for exploring the codebase and planning work before implementation."
         item.mode = "primary"
-        item.instructions = { selected: selected(directory), unselected }
         item.permissions.push({ action: "question", resource: "*", effect: "allow" })
-        item.permissions.push({ action: "edit", resource: "*", effect: "deny" })
-        item.permissions.push({ action: "edit", resource: path.join(directory, "*"), effect: "allow" })
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-06 + TJK-22
+        if (TJK.guardEnabled) {
+          item.instructions = { selected: selected(directory), unselected }
+          item.permissions.push({ action: "edit", resource: "*", effect: "deny" })
+          item.permissions.push({ action: "edit", resource: path.join(directory, "*"), effect: "allow" })
+        }
       })
     })
 

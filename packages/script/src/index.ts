@@ -1,4 +1,3 @@
-import { $ } from "bun"
 import semver from "semver"
 import path from "path"
 
@@ -23,12 +22,11 @@ const env = {
 }
 const CHANNEL = await (async () => {
   if (env.OPENCODE_CHANNEL) return env.OPENCODE_CHANNEL
-  if (env.OPENCODE_VERSION && !env.OPENCODE_VERSION.startsWith("0.0.0-")) return "latest"
-  const branch = await $`git branch --show-current`.text().then((x) => x.trim())
-  if (!branch) return "detached"
-  const channel = branch.replace(/[^a-zA-Z0-9._-]/g, "-")
-  if (/^[a-zA-Z0-9]/.test(channel)) return channel
-  return `branch-${channel}`
+  // TJK: this fork always owns its own service registration, port and database. Building with a
+  // release version used to resolve to `latest`, which shares service.json, port 49374 and
+  // opencode.db with a stock install, so a stock `opencode` launch evicted the TJK service and the
+  // TUI reattached to a server without the TJK agent. Never claim the release channel.
+  return "tjk"
 })()
 const IS_PREVIEW = CHANNEL !== "latest"
 

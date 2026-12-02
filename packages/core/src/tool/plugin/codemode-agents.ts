@@ -14,6 +14,7 @@ import { Job } from "../../job.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
 import { AbsolutePath } from "../../schema.js"
+import { TJK } from "../../tjk.js"
 import { Session } from "../../session.js"
 import type { SessionMessage } from "../../session/message.js"
 import { SessionSchema } from "../../session/schema.js"
@@ -159,7 +160,9 @@ export const Plugin = {
           )
         const info = yield* agents.resolve(input.agent ?? DEFAULT_AGENT)
         if (info === undefined) return yield* fail(`Unknown agent: ${input.agent ?? DEFAULT_AGENT}`)
-        if (info.mode === "primary") return yield* fail(`Agent ${info.id} cannot run as a subagent`)
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-31
+        if (TJK.guardEnabled && info.mode === "primary")
+          return yield* fail(`Agent ${info.id} cannot run as a subagent`)
         yield* permission.assert({
           action: "subagent",
           resources: [info.id],

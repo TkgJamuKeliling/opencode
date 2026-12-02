@@ -2208,6 +2208,7 @@ export type EventSubscribeInput = {
         | "tui.prompt.append"
         | "tui.command.execute"
         | "tui.toast.show"
+        | "tui.toast.dismiss"
         | "tui.session.select"
         | "installation.updated"
         | "installation.update-available"

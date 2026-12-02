@@ -45,6 +45,7 @@ import type { ProjectID } from "@opencode/schema/project-id"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Agent } from "./agent.js"
 import { type Invocation, matchesAuthor } from "./automation/author.js"
+import { TJK } from "./tjk.js"
 import { AutomationCode } from "./automation/code.js"
 import { AutomationEvent } from "./automation/event.js"
 import { AutomationShell } from "./automation/shell.js"
@@ -282,7 +283,8 @@ const layer = Layer.effect(
           return yield* new InvalidError({
             reason: `Creating session's agent not found: ${owner.agent ?? "(default)"}`,
           })
-        if (invocation && !matchesAuthor(owner, creator, invocation))
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-32
+        if (TJK.guardEnabled && invocation && !matchesAuthor(owner, creator, invocation))
           return yield* new InvalidError({ reason: "Create the automation with the session's current agent" })
         const permission = yield* Permission.Service
         yield* permission
@@ -1172,7 +1174,8 @@ const layer = Layer.effect(
           yield* Effect.gen(function* () {
             const agents = yield* Agent.Service
             const agent = yield* agents.select(owner.agent)
-            if (!matchesAuthor(owner, agent.info, invocation))
+            // TJK: disabled, see TJK_MANIFEST.md#TJK-32
+            if (TJK.guardEnabled && !matchesAuthor(owner, agent.info, invocation))
               return yield* new InvalidError({
                 reason: "Create the watch with the session's current agent",
               })

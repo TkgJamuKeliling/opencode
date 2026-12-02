@@ -46,8 +46,15 @@ export const ToastShow = Event.ephemeral({
     duration: PositiveInt.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_TOAST_DURATION))).annotate({
       description: "Duration in milliseconds",
     }),
+    // TJK: `footer` keeps a notice above the prompt's statusline until it is dismissed.
+    placement: optional(Schema.Literals(["overlay", "footer"])).annotate({
+      description: "Where to draw the notice; `footer` keeps it above the prompt's statusline until dismissed",
+    }),
   },
 })
+
+// TJK: lets the server clear a footer notice without a client-side timer.
+export const ToastDismiss = Event.ephemeral({ type: "tui.toast.dismiss", schema: {} })
 
 export const SessionSelect = Event.ephemeral({
   type: "tui.session.select",
@@ -56,4 +63,4 @@ export const SessionSelect = Event.ephemeral({
   },
 })
 
-export const Definitions = Event.inventory(PromptAppend, CommandExecute, ToastShow, SessionSelect)
+export const Definitions = Event.inventory(PromptAppend, CommandExecute, ToastShow, ToastDismiss, SessionSelect)

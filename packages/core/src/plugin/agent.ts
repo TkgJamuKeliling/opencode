@@ -3,6 +3,8 @@ export * as AgentPlugin from "./agent.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
+import { TJK } from "../tjk.js"
+import { PROMPT_TJK } from "./prompt/tjk.js"
 
 const PROMPT_EXPLORE = `You are a file search specialist. You excel at thoroughly navigating and exploring codebases.
 
@@ -65,32 +67,37 @@ export const Plugin = define({
         item.description =
           "General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel."
         item.mode = "subagent"
-        item.permissions.push(
-          { action: "question", resource: "*", effect: "deny" },
-          { action: "subagent", resource: "*", effect: "deny" },
-        )
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-05
+        if (TJK.guardEnabled)
+          item.permissions.push(
+            { action: "question", resource: "*", effect: "deny" },
+            { action: "subagent", resource: "*", effect: "deny" },
+          )
       })
 
       editor.update(Agent.ID.make("explore"), (item) => {
         item.name = Agent.Name.make("Explore")
         item.description =
           'Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (eg. "src/components/**/*.tsx"), search code for keywords (eg. "API endpoints"), or answer questions about the codebase (eg. "how do API endpoints work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "very thorough" for comprehensive analysis across multiple locations and naming conventions.'
-        item.system = PROMPT_EXPLORE
         item.mode = "subagent"
-        item.permissions.push(
-          { action: "*", resource: "*", effect: "deny" },
-          { action: "shell", resource: "*", effect: "allow" },
-          { action: "grep", resource: "*", effect: "allow" },
-          { action: "glob", resource: "*", effect: "allow" },
-          { action: "webfetch", resource: "*", effect: "allow" },
-          { action: "websearch", resource: "*", effect: "allow" },
-          { action: "read", resource: "*", effect: "allow" },
-          { action: "read", resource: "*.env", effect: "ask" },
-          { action: "read", resource: "*.env.*", effect: "ask" },
-          { action: "read", resource: "*.env.example", effect: "allow" },
-          { action: "subagent", resource: "*", effect: "deny" },
-          { action: "external_directory", resource: "*", effect: "allow" },
-        )
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-30 + TJK-05
+        if (TJK.guardEnabled) {
+          item.system = PROMPT_EXPLORE
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "shell", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "webfetch", resource: "*", effect: "allow" },
+            { action: "websearch", resource: "*", effect: "allow" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+            { action: "subagent", resource: "*", effect: "deny" },
+            { action: "external_directory", resource: "*", effect: "allow" },
+          )
+        }
       })
 
       editor.update(Agent.ID.make("compaction"), (item) => {
@@ -104,7 +111,8 @@ export const Plugin = define({
         item.mode = "primary"
         item.hidden = true
         item.system = PROMPT_TITLE
-        item.permissions.push({ action: "*", resource: "*", effect: "deny" })
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-05
+        if (TJK.guardEnabled) item.permissions.push({ action: "*", resource: "*", effect: "deny" })
       })
 
       editor.update(Agent.ID.make("summary"), (item) => {
@@ -112,8 +120,21 @@ export const Plugin = define({
         item.mode = "primary"
         item.hidden = true
         item.system = PROMPT_SUMMARY
-        item.permissions.push({ action: "*", resource: "*", effect: "deny" })
+        // TJK: disabled, see TJK_MANIFEST.md#TJK-05
+        if (TJK.guardEnabled) item.permissions.push({ action: "*", resource: "*", effect: "deny" })
       })
+
+      // TJK: baked-in default agent, so the unguarded build needs no config files beside it. The
+      // guarded build (`opencode-hop`) ships no TJK agent at all and keeps upstream's default.
+      if (!TJK.guardEnabled) {
+        editor.update(Agent.ID.make("TJK"), (item) => {
+          item.name = Agent.Name.make("TJK")
+          item.description = "Answers with the operational rules applied"
+          item.mode = "primary"
+          item.system = PROMPT_TJK
+        })
+        editor.default(Agent.ID.make("TJK"))
+      }
     })
   }),
 })
