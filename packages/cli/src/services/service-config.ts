@@ -126,7 +126,9 @@ const paths = Effect.gen(function* () {
     legacyConfigFile: legacy ? path.join(global.config, legacy) : undefined,
     legacyRegistrationFiles: [
       ...(legacy ? [path.join(global.state, legacy)] : []),
-      ...(name !== "service.json" && OPENCODE_CHANNEL !== "local" ? [path.join(global.state, "service.json")] : []),
+      // TJK: a registration under another channel's name is a different service. Adopting
+      // `service.json` here would attach this channel to the stock build whenever both ship the
+      // same version, so this channel never inherits one.
     ],
     configFile: path.join(global.config, name),
   }

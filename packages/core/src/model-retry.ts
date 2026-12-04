@@ -163,10 +163,10 @@ const ONE_SHOT_RETRIES = 3
 const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"])
 
 const notRun = (error: AIError) => {
-  // TJK: let the provider's own header override the built-in retry decision.
-  const override = error.reason.http?.headers["x-should-retry"]
-  if (override === "true") return true
-  if (override === "false") return false
+  // v2.4.3 already honours the provider's x-should-retry header through retryHint (and only for a failed
+  // response, so a dropped stream on a 200 says nothing). The older fork's raw header read is obsolete
+  // here and would replay a call that already ran; it is deliberately not ported.
+  if (error.retryHint !== undefined) return error.retryHint
   const reason = error.reason
   if (reason._tag === "RateLimit") return true
   if (reason._tag === "ProviderInternal") return reason.http?.status === 503 || reason.http?.status === 529

@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { action } from "./updater-action"
-import { decodePolicy } from "./updater"
+import { decodePolicy, updatesBlocked } from "./updater"
 
 describe("updater", () => {
+  test("never installs a release over this build", () => {
+    expect(updatesBlocked).toBe(true)
+  })
   test("reads update policy from JSONC", () => {
     expect(decodePolicy('{ // preference\n "update": "notify",\n}')).toBe("notify")
     expect(decodePolicy('{ "update": "disable" }')).toBe("disable")

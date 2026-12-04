@@ -1038,6 +1038,16 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
   const apply = (attempt: Attempt, event: RunV2Event) => {
     if (!current(attempt)) return
     const client = attempt.client
+    if (event.type === "tui.toast.show") {
+      if (input.location && event.location && event.location.directory !== input.location.directory) return
+      input.footer.alert(event.data.message)
+      return
+    }
+    if (event.type === "tui.toast.dismiss") {
+      if (input.location && event.location && event.location.directory !== input.location.directory) return
+      input.footer.clearAlert()
+      return
+    }
     if (catalogEvents.has(event.type)) {
       if (input.location && event.location && event.location.directory !== input.location.directory)
         return

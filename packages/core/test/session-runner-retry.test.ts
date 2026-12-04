@@ -1,13 +1,22 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, ProviderInternalError, TransportError } from "@opencode/ai/effect"
+import {
+  AIError,
+  HttpContext,
+  ProviderInternalError,
+  QuotaExceededError,
+  TransportError,
+} from "@opencode/ai/effect"
 import { ModelRetry } from "@opencode/core/model-retry"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/core/provider"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
+import { SessionMessage } from "@opencode/core/session/message"
+import type { Bus } from "@opencode/core/bus"
+import { TuiEvent } from "@opencode/schema/tui-event"
 import { toSessionError } from "@opencode/core/session/to-session-error"
-import { Clock, Duration, Effect } from "effect"
+import { Clock, Duration, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import { it } from "./lib/effect"
 
@@ -32,6 +41,26 @@ const refused = new AIError({
     code: "ECONNREFUSED",
   }),
 })
+
+const freeLimit = (status?: number) =>
+  new AIError({
+    reason: new QuotaExceededError({
+      message: "Free usage limit reached.",
+      body: JSON.stringify({
+        type: "error",
+        error: { type: "FreeUsageLimitError", message: "Rate limit exceeded. Please try again later." },
+      }),
+      ...(status === undefined
+        ? {}
+        : {
+            http: new HttpContext({
+              url: "https://opencode.ai/inference/openai/v1/chat/completions",
+              status,
+              headers: {},
+            }),
+          }),
+    }),
+  })
 
 const input = (cause: AIError) => ({
   cause,
@@ -101,6 +130,130 @@ describe("SessionRunnerRetry.policy", () => {
   )
 })
 
+describe("ModelRetry.policy free limit", () => {
+  it.effect("keeps a call alive across the refusal and returns its result", () =>
+    Effect.gen(function* () {
+      let calls = 0
+      const fiber = yield* Effect.forkChild(
+        ModelRetry.retry(
+          Effect.suspend(() => {
+            calls++
+            return calls < 3 ? Effect.fail(freeLimit(429)) : Effect.succeed("ok")
+          }),
+        ),
+        { startImmediately: true },
+      )
+      // The two refusals cost 4s then 8s of waiting, and the caller never sees either.
+      yield* TestClock.adjust("30 seconds")
+      expect(yield* Fiber.join(fiber)).toBe("ok")
+      expect(calls).toBe(3)
+    }),
+  )
+
+  it.effect("waits the refusal out on its own window instead of moving the network", () =>
+    Effect.gen(function* () {
+      const policy = yield* ModelRetry.policy()
+      // A 429 got as far as the provider's own quota check, so repeating the call cannot duplicate
+      // work. Nine retries with gaps from 2s to 20s, then the provider's error surfaces.
+      const results: boolean[] = []
+      const delays: number[] = []
+      for (let i = 0; i < 10; i++) {
+        const decision = yield* policy({ cause: freeLimit(429), retry: false })
+        results.push(decision?.retry ?? false)
+        if (decision) delays.push(decision.delay)
+      }
+      expect(results).toEqual([...Array(9).fill(true), false])
+      expect(Math.max(...delays)).toBeLessThanOrEqual(24_000)
+      // 4+8+16 and six 20s with up to 20% jitter: under three minutes of waiting, then the error surfaces.
+      expect(delays.reduce((total, delay) => total + delay, 0)).toBeLessThanOrEqual(180_000)
+    }),
+  )
+
+  it.effect("doesn't move the network for a quota failure that may already have run", () =>
+    Effect.gen(function* () {
+      const policy = yield* ModelRetry.policy()
+      // No HTTP context at all: the caller could not prove the provider rejected before running.
+      expect(yield* policy({ cause: freeLimit(), retry: false })).toBeUndefined()
+      // A 5xx is the provider's own failure; repeating it could duplicate a request that was run.
+      expect(yield* policy({ cause: freeLimit(500), retry: false })).toBeUndefined()
+    }),
+  )
+
+  it.effect("marks the free-limit refusals so the runner can say why it is waiting", () =>
+    Effect.gen(function* () {
+      const policy = yield* ModelRetry.policy()
+      const first = yield* policy({ cause: freeLimit(429), retry: false })
+      expect(first).toMatchObject({ retry: true, reason: "free-limit" })
+      // Every retry of the same call stays marked, not only the first one.
+      const second = yield* policy({ cause: freeLimit(429), retry: false })
+      expect(second).toMatchObject({ retry: true, reason: "free-limit" })
+      // A refusal the caller may already have run is not retried at all, so it carries nothing.
+      expect(yield* policy({ cause: freeLimit(), retry: false })).toBeUndefined()
+    }),
+  )
+})
+
+describe("SessionRunnerRetry.make", () => {
+  it.effect("announces a free-tier refusal in the footer instead of waiting silently", () =>
+    Effect.gen(function* () {
+      const events: Array<{ type: string; data: Record<string, unknown> }> = []
+      const bus = {
+        publish: (definition: { readonly type: string }, data: Record<string, unknown>) =>
+          Effect.sync(() => {
+            events.push({ type: definition.type, data })
+          }),
+      } as unknown as Bus.Interface
+      const retry = yield* SessionRunnerRetry.make(bus, SessionSchema.ID.make("ses_retry"))
+      const decision = yield* retry.decide(input(freeLimit(429)))
+      if (!decision.retry) throw new Error("expected the free limit to be retried")
+      expect(decision.reason).toBe("free-limit")
+      const fiber = yield* Effect.forkChild(
+        retry.wait({
+          decision,
+          error: toSessionError(freeLimit(429)),
+          assistantMessageID: SessionMessage.ID.make("msg_retry"),
+        }),
+        { startImmediately: true },
+      )
+      yield* TestClock.adjust(Duration.millis(decision.delay + 10))
+      yield* Fiber.join(fiber)
+      const notice = events.find((event) => event.type === TuiEvent.ToastShow.type)
+      expect(notice?.data["placement"]).toBe("footer")
+      expect(notice?.data["message"]).toContain("Free usage limit reached")
+      // The retry starts on a clean prompt: the notice does not outlive the wait.
+      expect(events.at(-1)?.type).toBe(TuiEvent.ToastDismiss.type)
+    }),
+  )
+
+  it.effect("clears the notice when the wait is interrupted", () =>
+    Effect.gen(function* () {
+      const events: Array<{ type: string; data: Record<string, unknown> }> = []
+      const bus = {
+        publish: (definition: { readonly type: string }, data: Record<string, unknown>) =>
+          Effect.sync(() => {
+            events.push({ type: definition.type, data })
+          }),
+      } as unknown as Bus.Interface
+      const retry = yield* SessionRunnerRetry.make(bus, SessionSchema.ID.make("ses_retry"))
+      const decision = yield* retry.decide(input(freeLimit(429)))
+      if (!decision.retry) throw new Error("expected the free limit to be retried")
+      const fiber = yield* Effect.forkChild(
+        retry.wait({
+          decision,
+          error: toSessionError(freeLimit(429)),
+          assistantMessageID: SessionMessage.ID.make("msg_retry"),
+        }),
+        { startImmediately: true },
+      )
+      // Esc while the notice is up: the sleep never finishes, so only an interrupt-time cleanup can
+      // take the notice down.
+      yield* TestClock.adjust(Duration.millis(Math.max(1, decision.delay - 500)))
+      yield* Fiber.interrupt(fiber)
+      expect(events.some((event) => event.type === TuiEvent.ToastShow.type)).toBe(true)
+      expect(events.at(-1)?.type).toBe(TuiEvent.ToastDismiss.type)
+    }),
+  )
+})
 describe("ModelRetry.retryOneShot", () => {
   it.effect("doesn't replay a call whose response was cut off by the network going down", () =>
     Effect.gen(function* () {

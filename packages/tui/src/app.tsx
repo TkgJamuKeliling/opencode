@@ -55,6 +55,7 @@ import { EditorContextProvider } from "./context/editor"
 import { useEvent } from "./context/event"
 import { ClientProvider, useClient } from "./context/client"
 import { StartupLoading } from "./component/startup-loading"
+import { FarmProvider, TjkFarmGate, useFarm } from "./component/tjk-farm-gate"
 import { DevToolsBar } from "./component/devtools-bar"
 import { Reconnecting } from "./component/reconnecting"
 import { MigrationOverlay } from "./component/migration-overlay"
@@ -439,7 +440,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                                 packages={input.packages}
                                                                                 directories={pluginDirectories}
                                                                               >
-                                                                                <App />
+                                                                                <FarmProvider>
+                                                                                  <App />
+                                                                                </FarmProvider>
                                                                               </PluginProvider>
                                                                             </PanelProvider>
                                                                           </UpdateNotificationProvider>
@@ -497,6 +500,7 @@ function App() {
   const app = useTuiApp()
   const startup = useTuiStartup()
   const config = useConfig()
+  const farm = useFarm()
   const devtools = createMemo(() => config.data.debug?.devtools ?? app.channel === "local")
   const route = useRoute()
   const dimensions = useTerminalDimensions()
@@ -1382,12 +1386,21 @@ function App() {
 
   event.on("tui.toast.show", (evt, { directory }) => {
     if (directory !== (location.current?.directory ?? data.location.default().directory)) return
+    if (evt.data.placement === "footer") {
+      toast.showNotice(evt.data.message)
+      return
+    }
     toast.show({
       title: evt.data.title,
       message: evt.data.message,
       variant: evt.data.variant,
       duration: evt.data.duration,
     })
+  })
+
+  event.on("tui.toast.dismiss", (_evt, { directory }) => {
+    if (directory !== (location.current?.directory ?? data.location.default().directory)) return
+    toast.clearNotice()
   })
 
   event.on("tui.session.select", (evt, { directory }) => {
@@ -1443,6 +1456,7 @@ function App() {
   })
 
   return (
+    <Show when={farm.state().ready} fallback={<TjkFarmGate />}>
     <box
       width={dimensions().width}
       height={dimensions().height}
@@ -1522,5 +1536,6 @@ function App() {
       <MigrationOverlay />
       <Toast />
     </box>
+    </Show>
   )
 }

@@ -2217,8 +2217,7 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
           <Match when={limitNotice()}>{(notice) => <UsageLimitNotice notice={notice()} />}</Match>
         </Switch>
       </Show>
-      <AssistantRetry retry={props.message.retry} />
-      <box paddingLeft={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
+      <box paddingLeft={3} marginTop={props.message.error && !interrupted() ? 1 : 0}>
         <text>
           <span style={{ fg: props.message.error ? theme.text.muted : local.agent.color(props.message.agent) }}>
             {Locale.titlecase(props.message.agent)}
@@ -2728,33 +2727,6 @@ function FreeLimitNotice(props: { message: Pick<SessionMessageAssistant, "error"
         <span style={{ fg: theme.text.base }}>/models</span>
       </text>
     </box>
-  )
-}
-
-function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
-  const theme = useTheme()
-  const [seconds, setSeconds] = createSignal(0)
-  createEffect(() => {
-    const at = props.retry?.at
-    if (at === undefined) return
-    const update = () => setSeconds(Math.max(0, Math.ceil((at - Date.now()) / 1_000)))
-    if (update() === 0) return
-    const timer = setInterval(() => {
-      if (update() === 0) clearInterval(timer)
-    }, 1_000)
-    onCleanup(() => clearInterval(timer))
-  })
-  return (
-    <Show when={props.retry}>
-      {(retry) => (
-        <box paddingLeft={3}>
-          <text fg={theme.text.feedback.warning.base}>
-            ⚠ {seconds() > 0 ? `Retrying in ${seconds()}s` : "Retry due"} · attempt {retry().attempt} ·{" "}
-            {retry().error.message}
-          </text>
-        </box>
-      )}
-    </Show>
   )
 }
 

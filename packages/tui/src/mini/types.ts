@@ -476,6 +476,10 @@ export type FooterApi = {
   onClose(fn: () => void): () => void
   event(next: FooterEvent): void
   append(commit: StreamCommit): void
+  /** Shows one transient line above the statusline, for notices the scrollback would bury. */
+  alert(message: string): void
+  /** Ends the alert's own lifetime, for a notice the caller tracks to completion. */
+  clearAlert(): void
   idle(): Promise<void>
   close(): void
   destroy(): void

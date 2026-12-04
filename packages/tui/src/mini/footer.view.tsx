@@ -93,6 +93,7 @@ type RunFooterViewProps = {
   currentVariant: () => string | undefined
   state: () => FooterState
   startup?: () => { version: string; detail: string } | undefined
+  alert?: () => string
   view?: () => FooterView
   subagent?: () => FooterSubagentState
   queuedPrompts?: () => FooterQueuedPrompt[]
@@ -502,12 +503,9 @@ export function RunFooterView(props: RunFooterViewProps) {
     agent: agentColor(),
     status: statusColor(),
   }))
-  const statusRows = createMemo(() => {
-    const text = statusSections()
-      .map((group) => group.parts.map((part) => part.text).join(""))
-      .join(props.mono ? " - " : " \u00b7 ")
+  // Measure outside the clipped footer so wrapped rows can grow it.
+  const rowsFor = (text: string) => {
     if (stringWidth(text) <= statusWidth() && !text.includes("\n")) return 1
-    // Measure outside the clipped footer so wrapped required controls can grow it.
     const buffer = TextBuffer.create(renderer.widthMethod, renderer.nativeScene)
     const view = TextBufferView.create(buffer)
     buffer.setText(text)
@@ -517,9 +515,18 @@ export function RunFooterView(props: RunFooterViewProps) {
     view.destroy()
     buffer.destroy()
     return rows
+  }
+  const statusRows = createMemo(() => {
+    const text = statusSections()
+      .map((group) => group.parts.map((part) => part.text).join(""))
+      .join(props.mono ? " - " : " \u00b7 ")
+    return rowsFor(text)
   })
+  // A notice the session would otherwise only write into the scrollback, kept above the statusline.
+  const alertText = createMemo(() => props.alert?.().trim() ?? "")
+  const alertRows = createMemo(() => (alertText() ? rowsFor(alertText()) : 0))
   createEffect(() => {
-    props.onRows(promptRows() + (!panel() && !menu() && !inspecting() ? statusRows() : 0) - 1)
+    props.onRows(promptRows() + (!panel() && !menu() && !inspecting() ? statusRows() + alertRows() : 0) - 1)
   })
 
   createEffect(() => {
@@ -949,6 +956,18 @@ export function RunFooterView(props: RunFooterViewProps) {
             </Show>
 
             <Show when={!panel() && !menu()}>
+              <Show when={alertText()}>
+                <text
+                  id="mini-alert"
+                  fg={theme().warning}
+                  wrapMode="word"
+                  width={statusWidth()}
+                  height={alertRows()}
+                  flexShrink={0}
+                >
+                  {alertText()}
+                </text>
+              </Show>
               <box
                 id="mini-statusline"
                 width="100%"

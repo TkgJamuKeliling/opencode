@@ -131,6 +131,9 @@ function init() {
     currentToast: null as ToastOptions | null,
     queue: [] as ToastOptions[],
   })
+  // A notice the caller controls the lifetime of, drawn in the prompt's footer rather than floating
+  // over the session. Cleared by the dismissal that ends the operation it describes.
+  const [notice, setNotice] = createSignal("")
 
   let timeoutHandle: NodeJS.Timeout | null = null
   let startedAt = 0
@@ -188,6 +191,15 @@ function init() {
       start(remaining)
     },
     dismiss,
+    showNotice(message: string) {
+      setNotice(message)
+    },
+    clearNotice() {
+      setNotice("")
+    },
+    get notice(): string {
+      return notice()
+    },
     activate() {
       const action = store.currentToast?.action
       dismiss()
@@ -201,6 +213,7 @@ function init() {
     },
   }
   onCleanup(clear)
+  onCleanup(() => setNotice(""))
   return toast
 }
 

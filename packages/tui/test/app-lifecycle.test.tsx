@@ -2870,7 +2870,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
 })
 
 test.each([44, 100])(
-  "retry countdown updates and clears with the retry lifecycle at width %s",
+  "retry lifecycle stays silent in the transcript at width %s",
   async (width) => {
     await using state = await tmpdir()
     const session = {
@@ -2914,14 +2914,13 @@ test.each([44, 100])(
       },
     })
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 3s"))
-    expect(setup.captureCharFrame()).toContain("attempt 2")
-    expect(setup.captureCharFrame()).toContain("Provider unavailable")
-    expect(setup.captureCharFrame()).not.toContain("Error:")
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 2s"), { maxPasses: 200 })
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 1s"), { maxPasses: 200 })
-    await setup.waitForFrame((frame) => frame.includes("Retry due"), { maxPasses: 200 })
-    expect(setup.captureCharFrame()).not.toContain("in 0s")
+    // TJK: the retry notice is intentionally not rendered — the transcript never names the retry or
+    // its countdown, whatever the retry lifecycle does.
+    await setup.waitForFrame((frame) => frame.includes("Build"))
+    expect(setup.captureCharFrame()).not.toContain("Retry due")
+    expect(setup.captureCharFrame()).not.toContain("Retrying in")
+    expect(setup.captureCharFrame()).not.toContain("attempt 2")
+    expect(setup.captureCharFrame()).not.toContain("Provider unavailable")
 
     setup.events.emit({
       id: "evt_countdown_rescheduled",
@@ -2930,7 +2929,10 @@ test.each([44, 100])(
       durable: { aggregateID: session.id, seq: 1, version: 1 },
       data: { sessionID: session.id, assistantMessageID: "msg_countdown", attempt: 3, at: Date.now() + 10_500, error },
     })
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 11s") && frame.includes("attempt 3"))
+    await setup.waitForFrame((frame) => frame.includes("Build"))
+    expect(setup.captureCharFrame()).not.toContain("Retrying in 11s")
+    expect(setup.captureCharFrame()).not.toContain("attempt 3")
+
     setup.events.emit({
       id: "evt_countdown_started",
       created: 3,
@@ -2938,7 +2940,7 @@ test.each([44, 100])(
       durable: { aggregateID: session.id, seq: 2, version: 1 },
       data: { sessionID: session.id, assistantMessageID: "msg_countdown", agent: "build", model, started: 3 },
     })
-    await setup.waitForFrame((frame) => !frame.includes("Retrying") && !frame.includes("Retry due"))
+    await setup.waitForFrame((frame) => frame.includes("Build"))
 
     setup.events.emit({
       id: "evt_countdown_expired",
@@ -2947,8 +2949,9 @@ test.each([44, 100])(
       durable: { aggregateID: session.id, seq: 3, version: 1 },
       data: { sessionID: session.id, assistantMessageID: "msg_countdown", attempt: 4, at: Date.now() - 1_000, error },
     })
-    await setup.waitForFrame((frame) => frame.includes("Retry due") && frame.includes("attempt 4"))
-    expect(setup.captureCharFrame()).not.toContain("in -")
+    await setup.waitForFrame((frame) => frame.includes("Build"))
+    expect(setup.captureCharFrame()).not.toContain("Retry due")
+    expect(setup.captureCharFrame()).not.toContain("attempt 4")
     setup.events.emit({
       id: "evt_countdown_interrupted",
       created: 5,

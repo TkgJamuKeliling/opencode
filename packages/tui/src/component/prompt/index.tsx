@@ -218,6 +218,27 @@ export function Prompt(props: PromptProps) {
   const dialog = useDialog()
   const toast = useToast()
   const status = createMemo(() => data.session.status(props.sessionID ?? ""))
+  // TJK: picking another model while a turn is running now stops that turn. A step holds the model it
+  // started with, so without this the footer named the new model while the request kept retrying the
+  // old one, and esc was the only way out. Changing the selection while idle is untouched, and a route
+  // change to another session never counts as a switch.
+  let watchedSelection: { sessionID: string; selection: string } | undefined
+  createEffect(() => {
+    const sessionID = props.sessionID
+    const selection = local.model.selection()
+    const key = selection
+      ? `${selection.providerID}/${selection.modelID}#${selection.variant ?? "default"}`
+      : undefined
+    if (!sessionID || !key) {
+      watchedSelection = undefined
+      return
+    }
+    const previous = watchedSelection
+    watchedSelection = { sessionID, selection: key }
+    if (!previous || previous.sessionID !== sessionID || previous.selection === key) return
+    if (status() !== "running") return
+    void client.api.session.interrupt({ sessionID }).catch(() => undefined)
+  })
   const stash = usePromptStash()
   const keymap = Keymap.use()
   const renderer = useRenderer()
@@ -321,6 +342,9 @@ export function Prompt(props: PromptProps) {
     ],
   }))
   const [cursorVersion, setCursorVersion] = createSignal(0)
+  // TJK: the native cursor blinks at a fixed, distractingly fast rate. Drive the block here instead so
+  // the cadence is ours: native blinking is switched off at the textarea and this timer flicks the color.
+  const [cursorVisible, setCursorVisible] = createSignal(true)
   const connected = useConnected()
 
   function promptModelWarning() {
@@ -354,7 +378,15 @@ export function Prompt(props: PromptProps) {
 
   createEffect(() => {
     if (!input || input.isDestroyed) return
-    input.cursorColor = disabled() ? theme.background.raised.base : theme.text.base
+    input.cursorColor = disabled() || !cursorVisible() ? theme.background.raised.base : theme.text.base
+  })
+
+  // TJK: replace the native blink with a slower one of our own. Only when the config wants a blinking
+  // drawn cursor; `default` hands the cursor to the terminal and nothing here applies.
+  createEffect(() => {
+    if (!config.cursor.blinking || (config.cursor.style ?? "block") === "default") return
+    const timer = setInterval(() => setCursorVisible((value) => !value), 600)
+    onCleanup(() => clearInterval(timer))
   })
 
   const [store, setStore] = createStore<{

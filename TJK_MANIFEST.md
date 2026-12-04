@@ -19,6 +19,32 @@ Fork ini di-rebase dari `v2.3.2` ke `v2.4.3`. Upstream memindahkan beberapa targ
 Dua situs penolakan baru dari upstream ikut ditutup: `tool/plugin/codemode-agents.ts` (`agent()` Code
 Mode) dan `automation/shell.ts` (automation shell). Keduanya ditemukan oleh verifier.
 
+## Status port 1:1 dari `redteam-no-guard`
+
+Empat fitur disalin apa adanya; sha-nya sama persis dengan `redteam-no-guard`:
+
+| Fitur | File (identik) |
+|---|---|
+| Auto farming | `tui/src/tjk-farm.ts`, `tui/src/component/tjk-farm-gate.tsx`, `tjk/sync-pool.ts`, `core/src/plugin/provider/tokenharbor.ts` |
+| Auto warp | `core/src/tjk-warp.ts`, `core/src/tjk-egress.ts`, `util/src/effect/app-node-platform.ts` |
+| Auto rotate akun per request | `core/src/tjk-lane.ts` (+ `app-node-platform.ts`) |
+| No guard (tjk) | `core/src/tjk.ts`, `core/src/plugin/prompt/tjk.ts` |
+
+Wiring v2.4.3: `app.tsx` (FarmProvider + gate + handler toast `placement: footer`/`dismiss`),
+`ui/toast.tsx` (notice), `mini/footer.ts`/`footer.view.tsx`/`mini/types.ts`/`stream-v2.transport.ts` (alert),
+`component/prompt/index.tsx` (ganti model menghentikan turn, blink kursor), `routes/session/index.tsx`
+(`AssistantRetry` dihapus), `routes/home.tsx` ("Modified by TJK"), `session/model-request.ts` +
+`runner/llm.ts` (`requestID` = id pesan assistant, dipakai ulang tiap retry).
+
+Test diport: `core/test/tjk-lane-*.test.ts`, `util/test/app-node-platform-auth-fallback.test.ts`,
+`tui/test/tjk-farm.test.ts`, blok free-limit `core/test/session-runner-retry.test.ts`,
+`tui/test/app-lifecycle.test.tsx`, `cli/src/services/updater.test.ts`; `cli/test/updater-install.test.ts` dihapus.
+
+**Deviasi disengaja** — `model-retry.ts → notRun`: fork lama mengganti `retryHint` dengan pembacaan mentah
+header `x-should-retry` (juga untuk respons <400). v2.4.3 sudah punya `retryHint` yang membaca header itu
+hanya untuk respons gagal; port mentah membuat test upstream gagal, jadi dipakai `retryHint` upstream.
+`notRun` bukan bagian dari empat fitur di atas.
+
 ## Kill switch
 
 Tidak ada saklar runtime dan tidak ada variabel lingkungan. Semua situs membaca satu

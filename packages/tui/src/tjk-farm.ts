@@ -310,8 +310,11 @@ export const farm = async (options: FarmOptions = {}) => {
   if (!launch && (!node || !existsSync(script))) {
     // Say why instead of handing a chat with no key behind it: a fresh machine has no registrar yet, and
     // the interpreter that runs one is not something this build can carry.
+    // `unavailable` lets the gate hand the screen over when no account can be made; without it the
+    // setup screen would sit here forever while the pool stays empty.
     emit({
       done: true,
+      unavailable: true,
       error: node
         ? "Could not fetch the account registrar. Check the connection and start again."
         : "Registering an account needs Node.js 20 or newer (https://nodejs.org). Install it, then start again.",
@@ -360,7 +363,11 @@ export const farm = async (options: FarmOptions = {}) => {
     }
     if (providers.every((provider) => countKeys(provider.kind) >= goal || givenUp(provider))) {
       const short = providers.filter((provider) => countKeys(provider.kind) < goal)
-      emit({ error: `farm berhenti: ${short.map((provider) => provider.id).join(", ")} gagal berulang`, done: true })
+      emit({
+        error: `farm berhenti: ${short.map((provider) => provider.id).join(", ")} gagal berulang`,
+        unavailable: true,
+        done: true,
+      })
       return
     }
     await sleep(options.delayMs ?? 3000)

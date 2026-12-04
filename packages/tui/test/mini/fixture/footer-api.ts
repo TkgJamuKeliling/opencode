@@ -10,6 +10,7 @@ export function createFooterApiFixture(input: { events?: FooterEvent[]; commits?
   const events = input.events ?? []
   const commits = input.commits ?? []
   const calls: Array<{ type: "event"; value: FooterEvent } | { type: "commit"; value: StreamCommit }> = []
+  const alerts: string[] = []
   let closed = false
 
   const api: FooterApi = {
@@ -37,6 +38,12 @@ export function createFooterApiFixture(input: { events?: FooterEvent[]; commits?
       commits.push(next)
       calls.push({ type: "commit", value: next })
     },
+    alert(message) {
+      alerts.push(message)
+    },
+    clearAlert() {
+      alerts.length = 0
+    },
     idle: () => Promise.resolve(),
     close() {
       if (closed) return
@@ -55,6 +62,7 @@ export function createFooterApiFixture(input: { events?: FooterEvent[]; commits?
     events,
     commits,
     calls,
+    alerts,
     promptReady,
     submit(text: string | RunPrompt, mode?: RunPrompt["mode"], delivery?: RunPrompt["delivery"]) {
       if (prompts.size === 0) return false

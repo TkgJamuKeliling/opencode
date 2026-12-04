@@ -214,6 +214,8 @@ export class RunFooter implements FooterApi {
   private startup: Accessor<RunFooterOptions["startup"]>
   private setStartup: Setter<RunFooterOptions["startup"]>
   private startupTimer: ReturnType<typeof setTimeout> | undefined
+  private alertText: Accessor<string>
+  private setAlertText: Setter<string>
   private scrollback: RunScrollbackStream
   private themes: RunTheme[]
   private paletteRefreshRunning = false
@@ -311,6 +313,9 @@ export class RunFooter implements FooterApi {
     const [startup, setStartup] = createSignal(options.startup)
     this.startup = startup
     this.setStartup = setStartup
+    const [alert, setAlert] = createSignal("")
+    this.alertText = alert
+    this.setAlertText = setAlert
     this.base = Math.max(1, renderer.footerHeight - TEXTAREA_MIN_ROWS)
     this.scrollback = this.createScrollback(options.wrote ?? false)
 
@@ -332,6 +337,7 @@ export class RunFooter implements FooterApi {
               directory: options.directory,
               state: footer.state,
               startup: footer.startup,
+              alert: footer.alertText,
               view: footer.view,
               subagent: footer.subagent,
               queuedPrompts: footer.queuedPrompts,
@@ -707,6 +713,17 @@ export class RunFooter implements FooterApi {
 
   private setStatus = (status: string): void => {
     this.setNotice(status)
+  }
+
+  /** A line above the statusline, independent of the turn's own status text. It stays until cleared. */
+  alert = (message: string): void => {
+    if (this.closed) return
+    this.setAlertText(message)
+  }
+
+  clearAlert = (): void => {
+    if (this.closed) return
+    this.setAlertText("")
   }
 
   private setNotice(status: string): void {
