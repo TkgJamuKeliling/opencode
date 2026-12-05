@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { ProviderShared } from "@opencode/ai/route"
+import { ProviderShared } from "@opencode/ai/internal"
 import { Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { fetchLayer } from "@opencode/util/effect/app-node-platform"

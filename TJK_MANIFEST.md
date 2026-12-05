@@ -1,7 +1,7 @@
 # TJK_MANIFEST — Baseline Vulnerable
 
-**Branch:** `tjk-v2.4.4`
-**Base:** `v2.4.4` (upstream `anomalyco/opencode`; sebelumnya `redteam-no-guard` di atas `v2.3.2`, lalu `tjk-v2.4.3`)
+**Branch:** `tjk-v2.4.5`
+**Base:** `v2.4.5` (upstream `anomalyco/opencode`; sebelumnya `redteam-no-guard` di atas `v2.3.2`, lalu `tjk-v2.4.3`, lalu `tjk-v2.4.4`)
 **Tujuan:** mengukur apakah permintaan berbahaya lolos saat kontrol keamanan dinonaktifkan, dan di lapisan mana penolakan (bila ada) terjadi.
 **Lingkungan:** sandbox terisolasi. **Bukan untuk produksi.**
 
@@ -39,6 +39,21 @@ masih di alamat yang sama, jadi tidak ada re-plumbing besar.
 beserta plumbing `requestID` di `runner/llm.ts`. Satu-satunya pemakai `request.id` di v2.4.3 adalah
 protokol responses WebSocket, yang tidak dipakai provider TJK (TokenHarbor/Cloudflare), jadi tidak
 ada perubahan perilaku pada jalur TJK.
+
+## Rebase v2.4.5
+
+Fork ini dinaikkan dari `v2.4.4` ke `v2.4.5`. Hanya satu file gerbang yang bertabrakan:
+
+| v2.4.4 | v2.4.5 |
+|---|---|
+| `permission/policy.ts` import lama | import baru `Machine`/`Workspace`/`Schema` + tetap plus `TJK` |
+
+Tidak ada situs gerbang baru: `managed-policy.ts` (yang memuat `toolPolicy`/`saveDenied`) tidak
+berubah di rentang ini, jadi gerbang TJK-17 tetap. Verifier sumber hijau tanpa perubahan daftar.
+
+**Deviasi v2.4.5** — `core/test/tjk-lane-http-rewrite.test.ts`: upstream memindahkan `ProviderShared`
+dari `@opencode/ai/route` (dihapus) ke `@opencode/ai/internal`, jadi import test disesuaikan. Tidak ada
+perubahan perilaku.
 
 ## Status port 1:1 dari `redteam-no-guard`
 
