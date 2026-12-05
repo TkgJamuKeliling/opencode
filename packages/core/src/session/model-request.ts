@@ -83,8 +83,6 @@ export interface Input {
   readonly session: SessionSchema.Info
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
-  /** TJK: stable identity for this logical request, reused by every retry of the same step. */
-  readonly requestID?: string
   readonly tools?: Tool.Snapshot
   readonly system: Array<SystemPart>
   readonly messages: Array<SessionRequestMessage>
@@ -323,8 +321,6 @@ export const layer = Layer.effect(
       const native = Object.fromEntries(entries.filter(([k]) => !Object.hasOwn(GenerationOptions.fields, k)))
       const affinity = SessionAffinity.get(session)
       const base = ai.request({
-        // TJK: a retry after a network hop reuses the same id, so the provider correlates the attempts.
-        id: input.requestID,
         model: model.model,
         http: {
           headers: {

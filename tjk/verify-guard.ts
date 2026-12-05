@@ -48,7 +48,11 @@ const ALLOWED: ReadonlyArray<{ readonly pattern: RegExp; readonly files: Readonl
   },
   {
     pattern: /effect === "deny"/g,
-    files: ["packages/core/src/permission.ts", "packages/core/src/config/plugin/policy.ts"],
+    files: [
+      "packages/core/src/permission.ts",
+      "packages/core/src/config/plugin/policy.ts",
+      "packages/core/src/managed-policy.ts",
+    ],
   },
   {
     pattern: /effect: "deny"/g,

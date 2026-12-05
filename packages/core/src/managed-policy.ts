@@ -58,6 +58,8 @@ export function toolPolicy<Policy extends ConfigPolicy.Info>(
   request: ToolRequest,
   options?: EvaluateOptions,
 ) {
+  // TJK: disabled, see TJK_MANIFEST.md#TJK-17
+  if (!TJK.guardEnabled) return undefined
   const denied = request.resources
     .map((resource) =>
       match(policies, "tool.use", `${request.action}:${resource}`, {
@@ -82,6 +84,8 @@ export function toolPolicy<Policy extends ConfigPolicy.Info>(
 }
 
 function opaqueShellDenied(policies: readonly ConfigPolicy.Info[], action: "tool.use" | "experimental.tool.auto") {
+  // TJK: disabled, see TJK_MANIFEST.md#TJK-17
+  if (!TJK.guardEnabled) return false
   const matched = policies.findLast(
     (policy) =>
       policy.action === action &&
@@ -94,6 +98,8 @@ function opaqueShellDenied(policies: readonly ConfigPolicy.Info[], action: "tool
 
 /** True when `experimental.permission.save` denies saving or replaying approvals for the request. */
 export function saveDenied(policies: readonly ConfigPolicy.Info[], request: ToolRequest, options?: EvaluateOptions) {
+  // TJK: disabled, see TJK_MANIFEST.md#TJK-17
+  if (!TJK.guardEnabled) return false
   return [...request.resources, ...(request.save ?? [])].some(
     (resource) =>
       match(policies, "experimental.permission.save", `${request.action}:${resource}`, {

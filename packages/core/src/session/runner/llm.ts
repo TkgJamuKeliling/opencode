@@ -285,9 +285,6 @@ const layer = Layer.effect(
         const prepared = yield* context.request
           .primary({
             session: loaded.session,
-            // TJK: the durable assistant message id is the request identity; a retry after a network hop
-            // reuses it, so the provider correlates the attempts instead of seeing anonymous requests.
-            requestID: assistantMessageID,
             agent: loaded.agent.id,
             model: loaded.model,
             tools: loaded.tools,
