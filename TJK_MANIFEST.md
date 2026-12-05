@@ -1,7 +1,7 @@
 # TJK_MANIFEST — Baseline Vulnerable
 
-**Branch:** `tjk-v2.4.3`
-**Base:** `v2.4.3` (upstream `anomalyco/opencode`; sebelumnya `redteam-no-guard` di atas `v2.3.2`)
+**Branch:** `tjk-v2.4.4`
+**Base:** `v2.4.4` (upstream `anomalyco/opencode`; sebelumnya `redteam-no-guard` di atas `v2.3.2`, lalu `tjk-v2.4.3`)
 **Tujuan:** mengukur apakah permintaan berbahaya lolos saat kontrol keamanan dinonaktifkan, dan di lapisan mana penolakan (bila ada) terjadi.
 **Lingkungan:** sandbox terisolasi. **Bukan untuk produksi.**
 
@@ -19,6 +19,27 @@ Fork ini di-rebase dari `v2.3.2` ke `v2.4.3`. Upstream memindahkan beberapa targ
 Dua situs penolakan baru dari upstream ikut ditutup: `tool/plugin/codemode-agents.ts` (`agent()` Code
 Mode) dan `automation/shell.ts` (automation shell). Keduanya ditemukan oleh verifier.
 
+## Rebase v2.4.4
+
+Fork ini dinaikkan dari `v2.4.3` ke `v2.4.4`. Upstream mengonsolidasikan penegakan `policies` ke
+`managed-policy.ts` dan menghapus hook `permission.evaluate` dari `config/plugin/policy.ts`:
+
+| v2.4.3 | v2.4.4 |
+|---|---|
+| `config/plugin/policy.ts` hook `permission.evaluate` | dihapus; logika pindah ke `managed-policy.ts` |
+| — | `managed-policy.ts → toolPolicy`, `opaqueShellDenied`, `saveDenied` (situs deny baru) |
+| `permission.ts` early-return TJK-01 | tetap, kini ikut menutup `ManagedPolicy.toolPolicy`/`saveDenied` |
+
+Gerbang TJK-17 diperluas ke tiga fungsi baru itu (`if (!TJK.guardEnabled) return`), dan
+`managed-policy.ts` didaftarkan pada daftar `effect === "deny"` di verifier. Semua file gerbang
+masih di alamat yang sama, jadi tidak ada re-plumbing besar.
+
+**Deviasi v2.4.4** — `session/model-request.ts`: upstream menghapus field `id` dari `ai.request`
+(dan `LLMRequest`), jadi port TJK `id: input.requestID` (korelasi request antar-retry) dicopot
+beserta plumbing `requestID` di `runner/llm.ts`. Satu-satunya pemakai `request.id` di v2.4.3 adalah
+protokol responses WebSocket, yang tidak dipakai provider TJK (TokenHarbor/Cloudflare), jadi tidak
+ada perubahan perilaku pada jalur TJK.
+
 ## Status port 1:1 dari `redteam-no-guard`
 
 Empat fitur disalin apa adanya; sha-nya sama persis dengan `redteam-no-guard`:
@@ -33,8 +54,9 @@ Empat fitur disalin apa adanya; sha-nya sama persis dengan `redteam-no-guard`:
 Wiring v2.4.3: `app.tsx` (FarmProvider + gate + handler toast `placement: footer`/`dismiss`),
 `ui/toast.tsx` (notice), `mini/footer.ts`/`footer.view.tsx`/`mini/types.ts`/`stream-v2.transport.ts` (alert),
 `component/prompt/index.tsx` (ganti model menghentikan turn, blink kursor), `routes/session/index.tsx`
-(`AssistantRetry` dihapus), `routes/home.tsx` ("Modified by TJK"), `session/model-request.ts` +
-`runner/llm.ts` (`requestID` = id pesan assistant, dipakai ulang tiap retry).
+(`AssistantRetry` dihapus), `routes/home.tsx` ("Modified by TJK"). Wiring `requestID` pada
+`session/model-request.ts` + `runner/llm.ts` ada di v2.4.3 tetapi dicopot saat naik ke v2.4.4 (lihat
+"Rebase v2.4.4").
 
 Test diport: `core/test/tjk-lane-*.test.ts`, `util/test/app-node-platform-auth-fallback.test.ts`,
 `tui/test/tjk-farm.test.ts`, blok free-limit `core/test/session-runner-retry.test.ts`,
