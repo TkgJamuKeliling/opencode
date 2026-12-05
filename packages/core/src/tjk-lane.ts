@@ -107,10 +107,13 @@ const TOKENHARBOR = /^https:\/\/tokenharbor\.ai\//
 const BAZAARLINK = /^https:\/\/bazaarlink\.ai\//
 // Cloudflare's account id sits in the path, so a credential can only be spent by moving the URL too.
 const CLOUDFLARE = /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/)([^/]+)(\/ai\/)/
-let poolCursor = 0
-const rotated = <T>(list: T[]): T[] => {
+// One walk per lane: spending a TokenHarbor key must not move the Cloudflare one (and the other
+// way round), or a busy lane would starve the other's rotation of its next credential.
+const cursors = { thk: 0, bl: 0, cf: 0 }
+type Lane = keyof typeof cursors
+const rotated = <T>(lane: Lane, list: T[]): T[] => {
   if (list.length === 0) return list
-  const start = poolCursor++ % list.length
+  const start = cursors[lane]++ % list.length
   return [...list.slice(start), ...list.slice(0, start)]
 }
 
@@ -118,15 +121,22 @@ const rotated = <T>(list: T[]): T[] => {
 // model settings carry whatever key the plugin read at load (or its `pool` placeholder) - one static
 // header for every call, which re-spends one key until it throttles and never truly rotates. Naming the
 // head of the rotated pool here spends a fresh credential per request; the refusal walk below still
-// covers the key that runs into its own short cooldown.
+// covers the key that runs into its own short cooldown. Cloudflare keeps the account id in the path,
+// so its entry names the URL with the key: an account can only be spent by moving the URL too.
 setFetchAuthInject((url) => {
   if (TOKENHARBOR.test(url)) {
     const keys = pooled().tokenharbor
-    return keys.length === 0 ? undefined : `Bearer ${rotated(keys)[0]}`
+    return keys.length === 0 ? undefined : `Bearer ${rotated("thk", keys)[0]}`
   }
   if (BAZAARLINK.test(url)) {
     const keys = pooled().bazaarlink
-    return keys.length === 0 ? undefined : `Bearer ${rotated(keys)[0]}`
+    return keys.length === 0 ? undefined : `Bearer ${rotated("bl", keys)[0]}`
+  }
+  if (CLOUDFLARE.test(url)) {
+    const keys = pooled().cloudflare
+    if (keys.length === 0) return undefined
+    const { accountId, token } = rotated("cf", keys)[0]
+    return { authorization: `Bearer ${token}`, url: url.replace(CLOUDFLARE, `$1${accountId}$3`) }
   }
   return undefined
 })
@@ -193,7 +203,12 @@ const HOP_AWAIT_MS = 20_000
 // short window would spend a tunnel hop for a cooldown that was about to end anyway.
 const NETWORK_WINDOW = /(?:\d+\s*(?:m(?:in(?:ute)?s?)?|h(?:our)?s?))(?:\s*\d+\s*s)?/i
 export const networkRefusal = (body: string) =>
-  /rate_limit_exceeded/i.test(body) && /(?:next request|try again)\s+in/i.test(body) && NETWORK_WINDOW.test(body)
+  (/rate_limit_exceeded/i.test(body) && /(?:next request|try again)\s+in/i.test(body) && NETWORK_WINDOW.test(body)) ||
+  // The other refusal shape names the network outright ("many free accounts are sharing this network
+  // address"). It carries no countdown, but it is not the key's cooldown either - a fresh egress is
+  // exactly what clears it - so it is read as the network's refusal and lets the lane hop, instead of
+  // marching every pooled key into the same walled address and leaving the turn hanging.
+  /sharing this network address/i.test(body)
 
 setFetchRefusalTest((url, body) => {
   if (!TOKENHARBOR.test(url) && !BAZAARLINK.test(url)) return false
@@ -216,14 +231,17 @@ setFetchAuthFallback((url, authorization) => {
       emptyPoolWarned = true
       console.error("tjk-lane: the TokenHarbor pool is empty; run `bun run tjk/sync-pool.ts` to fold the farm's keys back in")
     }
-    return rotated(poolNow.tokenharbor).map((key) => `Bearer ${key}`)
+    return rotated("thk", poolNow.tokenharbor).map((key) => `Bearer ${key}`)
   }
-  if (BAZAARLINK.test(url)) return rotated(poolNow.bazaarlink).map((key) => `Bearer ${key}`)
-  if (CLOUDFLARE.test(url))
-    return rotated(poolNow.cloudflare).map(({ accountId, token }) => ({
+  if (BAZAARLINK.test(url)) return rotated("bl", poolNow.bazaarlink).map((key) => `Bearer ${key}`)
+  if (CLOUDFLARE.test(url)) {
+    const keys = rotated("cf", poolNow.cloudflare)
+    if (keys.length === 0) return undefined
+    return keys.map(({ accountId, token }) => ({
       authorization: `Bearer ${token}`,
       url: url.replace(CLOUDFLARE, `$1${accountId}$3`),
     }))
+  }
   if (!INFERENCE.test(url)) return undefined
   if (authorization !== undefined && authorization !== PUBLIC) account = authorization
   // Always the other fixed lane, the anonymous key first when the caller is the workspace one: it is

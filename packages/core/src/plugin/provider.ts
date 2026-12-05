@@ -10,6 +10,7 @@ import { AzurePlugin } from "./provider/azure.js"
 import { ChatGPTPlugin } from "./provider/chatgpt.js"
 import { ClaudeAgentPlugin } from "./provider/claude-agent/index.js"
 import { CloudflareAIGatewayPlugin } from "./provider/cloudflare-ai-gateway.js"
+import { CloudflareLanePlugin } from "./provider/cloudflare.js"
 import { CloudflareWorkersAIPlugin } from "./provider/cloudflare-workers-ai.js"
 import { DatabricksPlugin } from "./provider/databricks.js"
 import { DigitalOceanPlugin } from "./provider/digitalocean.js"
@@ -41,6 +42,7 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   ChatGPTPlugin,
   CloudflareAIGatewayPlugin,
   CloudflareWorkersAIPlugin,
+  CloudflareLanePlugin,
   DatabricksPlugin,
   DigitalOceanPlugin,
   GithubCopilotPlugin,

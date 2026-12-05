@@ -1,17 +1,11 @@
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
 import { Effect, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Integration } from "@opencode/schema/integration"
 import { Model } from "../../model.js"
 import { Provider } from "../../provider.js"
-
-declare const OPENCODE_CHANNEL: string
-
-// TJK: the pool this plugin reads the catalogue with is per channel, matching the lane and the farm.
-const CHANNEL = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "tjk"
+import { poolFile, startRefresh } from "./tjk-model-refresh.js"
 
 // TJK: TokenHarbor is the upstream the farmed credentials belong to. The shared catalog carries an
 // entry for it, but on `auto` activation behind an integration, which is invisible until a key is
@@ -48,10 +42,6 @@ const Catalog = Schema.Struct({ data: Schema.Array(RemoteModel) })
 
 // Offline fallback only, for a first run without a reachable catalogue: the free ids seen last.
 const SEED = ["deepseek-v4.1-flash:free", "deepseek-v4-flash:free", "mimo-v2.6-flash:free", "mimo-v2.5:free"]
-
-const poolFile = () =>
-  process.env.OPENCODE_TJK_POOL ??
-  join(homedir(), ".config", "opencode", CHANNEL === "tjk" ? "tjk-pool.txt" : `tjk-${CHANNEL}-pool.txt`)
 
 // Every farmed TokenHarbor key, so the catalogue can still be read while one is rate limited.
 const pooledKeys = () => {
@@ -102,11 +92,18 @@ const readCatalog = Effect.fn("tokenharbor.catalog")(function* (keys: readonly s
 export const TokenharborPlugin = define({
   id: "opencode.provider.tokenharbor",
   effect: Effect.fn(function* (ctx) {
-    const keys = pooledKeys()
-    const live = yield* readCatalog(keys)
-    const models = live.length > 0 ? live : SEED.map((id) => ({ id }))
-    const key = keys[0]
-    const specs = models.map(spec)
+    // What the transform publishes: the transform is synchronous, so it reads this snapshot rather than
+    // fetching, and the refresh below re-reads the catalogue into it and reloads the provider.
+    const published: { key?: string; specs: readonly Model.Info[] } = { specs: SEED.map((id) => spec({ id })) }
+    const read = Effect.gen(function* () {
+      const keys = pooledKeys()
+      // A catalogue that cannot be read keeps the list already published, so a transient failure never
+      // empties the picker; SEED only stands in before the first successful read.
+      const live = yield* readCatalog(keys)
+      if (live.length > 0) published.specs = live.map(spec)
+      published.key = keys[0]
+    })
+    yield* read
 
     yield* ctx.provider.transform((providers) => {
       const existing = providers.get(ID)
@@ -120,10 +117,10 @@ export const TokenharborPlugin = define({
           // `enabled` keeps the provider usable without an integration connection; the pooled key is
           // injected per request, so there is nothing for the user to connect first.
           provider.activation = "enabled"
-          provider.settings = { ...provider.settings, baseURL: BASE_URL, apiKey: key ?? "pool" }
+          provider.settings = { ...provider.settings, baseURL: BASE_URL, apiKey: published.key ?? "pool" }
         })
         const merged = new Map(existing.models)
-        for (const model of specs) {
+        for (const model of published.specs) {
           const current = merged.get(model.id)
           // A catalog entry for the same id already carries its settings, variants and limits, so only the
           // name is rewritten - it is what tells the pool's free ids apart in the picker. An id the catalog
@@ -141,9 +138,9 @@ export const TokenharborPlugin = define({
           // Bundled entrypoints are named raw; the `aisdk:` prefix is only for npm AI SDK packages and
           // sends this one to the npm installer, which cannot read a scope with extra path segments.
           package: "@opencode/ai/providers/openai-compatible",
-          settings: { baseURL: BASE_URL, apiKey: key ?? "pool" },
+          settings: { baseURL: BASE_URL, apiKey: published.key ?? "pool" },
         },
-        models: specs,
+        models: published.specs,
       })
     })
 
@@ -153,5 +150,7 @@ export const TokenharborPlugin = define({
       })
       integrations.method.update({ integrationID: Integration.ID.make(ID), method: { type: "key" } })
     })
+
+    yield* startRefresh({ refresh: read, reload: ctx.provider.reload() })
   }),
 })

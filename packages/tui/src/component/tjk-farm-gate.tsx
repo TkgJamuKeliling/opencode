@@ -15,7 +15,19 @@ import { useData } from "../context/data"
 import { useLocal } from "../context/local"
 import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
-import { farm, farmGoal, poolTotal, readyKeys, syncPool, type FarmState } from "../tjk-farm"
+import {
+  DEFAULT_MODEL_ID,
+  DEFAULT_VARIANT,
+  READY_PROVIDER,
+  farm,
+  farmGoal,
+  poolTotal,
+  readyKeys,
+  shouldPickDefaultModel,
+  staleModelReplacement,
+  syncPool,
+  type FarmState,
+} from "../tjk-farm"
 
 // TJK: a full-screen gate shown only when the credential pool has no account yet. It runs the farm
 // (TokenHarbor + Cloudflare, one at a time) until one exists, then hands the screen to the chat UI; the
@@ -33,8 +45,7 @@ export const useFarm = () => {
 
 // The model the farmed backend defaults to, on its deepest thinking level; set once, as soon as the
 // catalog exposes it.
-const DEFAULT_MODEL = { providerID: "tokenharbor", modelID: "deepseek-v4.1-flash:free" }
-const DEFAULT_VARIANT = "max"
+const DEFAULT_MODEL = { providerID: READY_PROVIDER, modelID: DEFAULT_MODEL_ID }
 
 export function FarmProvider(props: { children?: JSX.Element; min?: number; goal?: number }) {
   const min = props.min ?? 1
@@ -52,6 +63,13 @@ export function FarmProvider(props: { children?: JSX.Element; min?: number; goal
   // once, and only when the catalog actually lists it, so a stale pool cannot select a missing model.
   const pickModel = () => {
     if (picked) return
+    // A farmed TokenHarbor account is what the chat opens on: the pool this build provisioned is what
+    // answers the first turn, so the lane default stands even when the machine configures another model.
+    // A machine that never farmed one - or that already sits on a TokenHarbor model - keeps what it has.
+    if (!shouldPickDefaultModel(readyKeys(), min, local.model.current()?.providerID)) {
+      if (readyKeys() < min || local.model.current() !== undefined) picked = true
+      return
+    }
     const models = data.location.model.list(location.ref) ?? []
     if (!models.some((model) => model.providerID === DEFAULT_MODEL.providerID && model.id === DEFAULT_MODEL.modelID)) return
     picked = true
@@ -59,6 +77,19 @@ export function FarmProvider(props: { children?: JSX.Element; min?: number; goal
     if (models.some((model) => model.providerID === DEFAULT_MODEL.providerID && model.id === DEFAULT_MODEL.modelID))
       local.model.variant.set(DEFAULT_VARIANT)
   }
+
+  // A model the catalogue no longer serves would leave the chat on something nothing answers for. When
+  // that happens the lane default stands in, or another free TokenHarbor model if the default is gone
+  // too; the selection is otherwise left exactly as it was.
+  createEffect(() => {
+    const current = local.model.current()
+    const next = staleModelReplacement(
+      current,
+      current === undefined ? false : local.model.available(current),
+      data.location.model.list(location.ref) ?? [],
+    )
+    if (next) local.model.set(next, { recent: true })
+  })
 
   if (process.env.OPENCODE_TJK_FARM !== "0") {
     syncPool()
@@ -91,13 +122,13 @@ export function TjkFarmGate() {
   const animations = useConfig().data.animations ?? true
   const [frame, setFrame] = createSignal(0)
 
-  // No keypress and no prompt: the moment the farm has an account on the backend the chat opens on,
-  // the chat takes over. A farm that stopped without one keeps this screen and says why - including a
-  // machine that has no registrar yet and no way to fetch one - instead of handing over to a chat whose
+  // No keypress and no prompt: the moment the farm has an account on the backend the chat opens on, the
+  // chat takes over. A farm that stopped without one keeps this screen and says why - a machine with no
+  // Node, no supported browser, or no registrar it can fetch - instead of handing over to a chat whose
   // model has no key behind it.
   createEffect(() => {
     const state = handle.state()
-    if (state.done && (state.ready || state.unavailable)) handle.proceed()
+    if (state.done && state.ready) handle.proceed()
   })
 
   // An indeterminate bar: one highlight sweeps the track and loops, so it reads as "still working"
@@ -114,17 +145,23 @@ export function TjkFarmGate() {
     return { before: start, lit: Math.max(0, end - start), after: Math.max(0, BAR_WIDTH - end) }
   })
 
-  return (
-    <box
-      width={dimensions().width}
-      height={dimensions().height}
-      backgroundColor={theme.background.base}
-      justifyContent="center"
-      alignItems="center"
-      flexDirection="column"
-      gap={1}
-      padding={2}
-    >
+  // Nothing to wait for: the machine cannot make the first account, so the screen says what is missing
+  // and how to fix it. The chat only opens once an account exists.
+  const notice = () => (
+    <>
+      <text fg={theme.text.base}>We cannot set up an account on this computer yet.</text>
+      <Show when={handle.state().error}>
+        <text fg={theme.text.muted}>{handle.state().error}</text>
+      </Show>
+      <text fg={theme.text.muted}>
+        Install what it asks for, then open opencode again. After the first account the chat opens straight
+        away, and keys already in the pool keep working either way.
+      </text>
+    </>
+  )
+
+  const waiting = () => (
+    <>
       <text fg={theme.text.base}>Please wait... we are setting up your account.</text>
       <Show when={handle.state().error}>
         <text fg={theme.text.muted}>{handle.state().error}</text>
@@ -138,6 +175,21 @@ export function TjkFarmGate() {
         <span style={{ fg: theme.text.base }}>{"━".repeat(bar().lit)}</span>
         <span style={{ fg: theme.text.muted }}>{"━".repeat(bar().after)}</span>
       </text>
+    </>
+  )
+
+  return (
+    <box
+      width={dimensions().width}
+      height={dimensions().height}
+      backgroundColor={theme.background.base}
+      justifyContent="center"
+      alignItems="center"
+      flexDirection="column"
+      gap={1}
+      padding={2}
+    >
+      <Show when={handle.state().blocked} fallback={waiting()}>{notice()}</Show>
     </box>
   )
 }

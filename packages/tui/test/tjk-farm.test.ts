@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { countKeys, farm, launcherPath, poolTotal, syncPool, type FarmState } from "../src/tjk-farm"
+import { countKeys, farm, launcherPath, poolTotal, replacementModel, shouldPickDefaultModel, staleModelReplacement, syncPool, type FarmState } from "../src/tjk-farm"
 
 // The farm drives the registrar as a detached child and folds its credential files into the pool. The
 // tests point it at a stub that writes the same API-Keys-<Provider>.txt lines the real one does, so the
@@ -14,6 +14,9 @@ const scratch = () => {
   process.env.TJK_FARM_NODE = process.execPath
   process.env.TJK_FARM_OUT = dir
   process.env.TJK_FARM_LAUNCHER = join(dir, "no-launcher.sh")
+  // A stub stands in for the browser as well: findBrowser reads this variable first, so the farm tests do
+  // not depend on which browsers the machine running them happens to have.
+  process.env.TJK_FARM_BROWSER = "stub-browser"
   process.env.STUB_DIR = dir
   delete process.env.TJK_FARM_PROVIDERS
   return dir
@@ -40,6 +43,48 @@ fs.appendFileSync(path.join(out, provider === "cloudflare" ? "API-Keys-CloudFlar
   )
   return file
 }
+
+test("opens on the lane default whenever a tokenharbor account exists", () => {
+  // A farmed TokenHarbor account answers the first turn, so its model stands - even against a model the
+  // machine configures (a 9router entry, say).
+  expect(shouldPickDefaultModel(1, 1, undefined)).toBe(true)
+  expect(shouldPickDefaultModel(4, 1, "9router")).toBe(true)
+  // Already on one of this lane own models: nothing to move.
+  expect(shouldPickDefaultModel(4, 1, "tokenharbor")).toBe(false)
+  // Never farmed a TokenHarbor account: the machine keeps whatever it chose.
+  expect(shouldPickDefaultModel(0, 1, undefined)).toBe(false)
+})
+
+const choice = (id: string, input: number) => ({ providerID: "tokenharbor", id, name: id, cost: [{ input }] })
+
+test("stands in with the lane default after the model in use disappears", () => {
+  // The default is still offered: it stands in for whatever was dropped.
+  expect(replacementModel([choice("deepseek-v4.1-flash:free", 0), choice("mimo-v2.5:free", 0)])).toEqual({
+    providerID: "tokenharbor",
+    modelID: "deepseek-v4.1-flash:free",
+  })
+  // The default gone too: the first free model of this lane stands in.
+  expect(replacementModel([choice("gpt-oss-120b", 3), choice("mimo-v2.5:free", 0)])).toEqual({
+    providerID: "tokenharbor",
+    modelID: "mimo-v2.5:free",
+  })
+  // Nothing of this lane left: the selection is left alone rather than moved to another provider.
+  expect(
+    replacementModel([{ providerID: "opencode", id: "gpt-oss", cost: [{ input: 0 }] }]),
+  ).toBeUndefined()
+})
+
+test("leaves a model that is still offered exactly where it is", () => {
+  const models = [choice("deepseek-v4.1-flash:free", 0), choice("mimo-v2.5:free", 0)]
+  const current = { providerID: "tokenharbor", modelID: "mimo-v2.5:free" }
+  // A refresh republishes the list; a model the catalogue still serves is never moved.
+  expect(staleModelReplacement(current, true, models)).toBeUndefined()
+  expect(staleModelReplacement(current, false, models)).toEqual({
+    providerID: "tokenharbor",
+    modelID: "deepseek-v4.1-flash:free",
+  })
+  expect(staleModelReplacement(undefined, false, models)).toBeUndefined()
+})
 
 test("farms TokenHarbor and Cloudflare and appends both to the pool", async () => {
   const dir = scratch()
@@ -92,9 +137,47 @@ test("says why instead of opening a chat when there is no registrar to run", asy
 
   expect(states.at(-1)?.done).toBe(true)
   expect(states.at(-1)?.ready).toBe(false)
-  // The gate keeps this screen and shows the reason; it must not hand over `unavailable` and open a chat.
-  expect(states.at(-1)?.unavailable).toBeFalsy()
+  // The gate keeps this screen and shows the reason instead of opening a chat whose model has no key.
+  expect(states.at(-1)?.blocked).toBe(true)
   expect(states.at(-1)?.error).toBeTruthy()
+})
+
+test("keeps the gate with a notice when the machine has no browser", async () => {
+  const dir = scratch()
+  process.env.TJK_FARM_BROWSER = ""
+  process.env.TJK_FARM_SCRIPT = stub(dir)
+
+  const states: FarmState[] = []
+  await farm({ min: 1, onState: (state) => states.push(state) })
+
+  expect(states.at(-1)?.done).toBe(true)
+  expect(states.at(-1)?.ready).toBe(false)
+  expect(states.at(-1)?.blocked).toBe(true)
+  expect(states.at(-1)?.error).toContain("Chrome")
+  // Nothing was started: no registrar ran on a machine that cannot drive a browser.
+  expect(existsSync(join(dir, "tokenharbor"))).toBe(false)
+})
+
+test("opens the chat on a browserless machine once a tokenharbor key exists", async () => {
+  scratch()
+  process.env.TJK_FARM_BROWSER = ""
+  process.env.TJK_FARM_LAUNCHER_URL = ""
+  writeFileSync(process.env.OPENCODE_TJK_POOL!, "thk thk_live_ALREADY\n")
+
+  const states: FarmState[] = []
+  await farm({
+    min: 1,
+    goal: 1,
+    delayMs: 5,
+    onState: (state) => states.push(state),
+    // Nothing on this machine can spawn a registrar, so the loop is cut short instead of spinning.
+    stopped: () => states.length > 2,
+    downloadLauncher: async () => false,
+  })
+
+  // A pool that already holds an account opens the chat: only the *first* account needs a browser.
+  expect(states.at(-1)?.ready).toBe(true)
+  expect(states.at(-1)?.blocked).toBeFalsy()
 })
 
 test("fetches the launcher when the machine has no registrar yet", async () => {

@@ -340,4 +340,33 @@ describe("fetch auth fallback", () => {
     expect(await status(stub, request("Bearer pool"))).toBe(401)
     expect(calls).toBe(3)
   })
+
+  test("retargets the first attempt when the injected credential carries its own url", async () => {
+    const seen: Array<{ url: string; authorization: string | null }> = []
+    const stub: Fetch = async (input, init) => {
+      seen.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        authorization: new Headers(init?.headers).get("authorization"),
+      })
+      return Response.json({ ok: true })
+    }
+    setFetchAuthInject((url) =>
+      url.includes("/accounts/acct-a/")
+        ? {
+            authorization: "Bearer cfut_next",
+            url: url.replace("/accounts/acct-a/", "/accounts/acct-b/"),
+          }
+        : undefined,
+    )
+
+    const url = "https://api.cloudflare.com/client/v4/accounts/acct-a/ai/v1/chat/completions"
+    const input = { url, init: { method: "POST", headers: { authorization: "Bearer pool" }, body: "{}" } as RequestInit }
+    expect(await status(stub, input)).toBe(200)
+    expect(seen).toEqual([
+      {
+        url: "https://api.cloudflare.com/client/v4/accounts/acct-b/ai/v1/chat/completions",
+        authorization: "Bearer cfut_next",
+      },
+    ])
+  })
 })

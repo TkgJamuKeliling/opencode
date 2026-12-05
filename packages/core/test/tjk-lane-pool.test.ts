@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -10,6 +10,18 @@ const dir = mkdtempSync(join(tmpdir(), "tjk-lane-pool-"))
 const poolFile = join(dir, "tjk-pool.txt")
 writeFileSync(poolFile, "thk key-1\nthk key-2\nthk key-3\ncf acct-b token-b\n")
 process.env.OPENCODE_TJK_POOL = poolFile
+
+// The lane re-reads the pool when its mtime changes, so a test that needs another pool points the
+// variable at a fresh file and stamps a distinct mtime (two writes can land in one millisecond).
+let poolTick = 0
+const usePool = (body: string) => {
+  const file = join(dir, `pool-${++poolTick}.txt`)
+  writeFileSync(file, body)
+  const stamp = new Date(Date.now() + poolTick)
+  utimesSync(file, stamp, stamp)
+  process.env.OPENCODE_TJK_POOL = file
+  return file
+}
 
 // Importing the lane installs the fetch hooks as a side effect, the same way model-retry does.
 const { networkRefusal } = await import("@opencode/core/tjk-lane")
@@ -94,25 +106,78 @@ describe("tjk lane credential pool", () => {
     expect([...seen].sort()).toEqual(["Bearer key-1", "Bearer key-2", "Bearer key-3"])
   })
 
-  test("moves the account id with the key when a cloudflare credential is spent", async () => {
+  test("spends a pooled cloudflare account on the first attempt, with the account id in the url", async () => {
     const seen: Array<{ url: string; authorization: string | null }> = []
     const stub: NonNullable<Parameters<typeof fetchLayer>[0]> = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
       seen.push({ url, authorization: new Headers(init?.headers).get("authorization") })
-      return url.includes("/accounts/acct-b/") ? Response.json({ ok: true }) : refusal("Rate limit reached.")
+      return Response.json({ ok: true })
     }
 
     const url = "https://api.cloudflare.com/client/v4/accounts/acct-a/ai/v1/chat/completions"
-    const status = await call(stub, { url, authorization: "Bearer token-a" })
-
-    expect(status).toBe(200)
+    expect(await call(stub, { url, authorization: "Bearer token-a" })).toBe(200)
+    // The pool names both halves of the credential, so the caller's own account and header never leave.
     expect(seen).toEqual([
-      { url, authorization: "Bearer token-a" },
       {
         url: "https://api.cloudflare.com/client/v4/accounts/acct-b/ai/v1/chat/completions",
         authorization: "Bearer token-b",
       },
     ])
+  })
+
+  test("walks every cloudflare account, each with the url its token belongs to", async () => {
+    const previous = process.env.OPENCODE_TJK_POOL
+    usePool("cf acct-b cfut_b\ncf acct-c cfut_c\n")
+    try {
+      const seen: Array<{ url: string; authorization: string | null }> = []
+      const stub: NonNullable<Parameters<typeof fetchLayer>[0]> = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        seen.push({ url, authorization: new Headers(init?.headers).get("authorization") })
+        return new Response(JSON.stringify({ error: { message: "Rate limit reached." } }), { status: 429 })
+      }
+
+      const url = "https://api.cloudflare.com/client/v4/accounts/acct-a/ai/v1/chat/completions"
+      expect(await call(stub, { url, authorization: "Bearer pool" })).toBe(429)
+      // Every account is spent once, and each attempt carries the account its token belongs to - the
+      // caller never supplies the account id, the pool entry does.
+      expect(seen).toHaveLength(2)
+      expect(seen.map((entry) => entry.authorization).sort()).toEqual(["Bearer cfut_b", "Bearer cfut_c"])
+      expect(seen.map((entry) => entry.url).sort()).toEqual([
+        "https://api.cloudflare.com/client/v4/accounts/acct-b/ai/v1/chat/completions",
+        "https://api.cloudflare.com/client/v4/accounts/acct-c/ai/v1/chat/completions",
+      ])
+    } finally {
+      process.env.OPENCODE_TJK_POOL = previous
+    }
+  })
+
+  test("keeps the tokenharbor and cloudflare walks apart", async () => {
+    const previous = process.env.OPENCODE_TJK_POOL
+    usePool("thk key-1\nthk key-2\ncf acct-b cfut_b\ncf acct-c cfut_c\n")
+    try {
+      const cloudflareAccounts: Array<string | null> = []
+      const stub: NonNullable<Parameters<typeof fetchLayer>[0]> = async (input, init) => {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (target.includes("tokenharbor.ai")) return Response.json({ ok: true })
+        cloudflareAccounts.push(new Headers(init?.headers).get("authorization"))
+        return Response.json({ ok: true })
+      }
+
+      const cloudflare = "https://api.cloudflare.com/client/v4/accounts/acct-a/ai/v1/chat/completions"
+      const tokenharbor = "https://tokenharbor.ai/v1/chat/completions"
+      expect(await call(stub, { url: tokenharbor, authorization: "Bearer pool" })).toBe(200)
+      expect(await call(stub, { url: cloudflare, authorization: "Bearer pool" })).toBe(200)
+      expect(await call(stub, { url: tokenharbor, authorization: "Bearer pool" })).toBe(200)
+      expect(await call(stub, { url: cloudflare, authorization: "Bearer pool" })).toBe(200)
+
+      // Two Cloudflare requests land on two different accounts, however many TokenHarbor keys were spent
+      // in between: each walk has a cursor of its own.
+      // The two Cloudflare requests land on two different accounts: spending TokenHarbor keys in
+      // between never moved the Cloudflare walk.
+      expect(new Set(cloudflareAccounts).size).toBe(2)
+    } finally {
+      process.env.OPENCODE_TJK_POOL = previous
+    }
   })
 
   test("gives a cloudflare tool-call message a string content", async () => {
@@ -170,6 +235,15 @@ describe("networkRefusal", () => {
     expect(
       networkRefusal('{"error":{"message":"Rate limit reached. You can send your next request in 56 min 9 s.",' +
         '"type":"rate_limit_exceeded","code":"rate_limit_exceeded"}}'),
+    ).toBe(true)
+  })
+
+  test("reads a shared network address as the network's", () => {
+    // The second refusal shape, measured live: no countdown, but it names the address as the cause.
+    expect(
+      networkRefusal('{"error":{"message":"Rate limit reached: many free accounts are sharing this network address. ' +
+        'For a stable, high-volume line, email support@tokenharbor.ai.","type":"rate_limit_exceeded",' +
+        '"code":"rate_limit_exceeded"}}'),
     ).toBe(true)
   })
 })

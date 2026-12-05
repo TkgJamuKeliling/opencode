@@ -28,8 +28,12 @@ export type FarmState = {
   count: number
   goal: number
   error?: string
-  /** Nothing on this machine can farm at all (no registrar, no node): there is nothing to wait for. */
-  unavailable?: boolean
+  /**
+   * This machine cannot make the *first* account (no Node, no supported browser, or no registrar it can
+   * fetch) and the pool holds no TokenHarbor key yet. The gate keeps its screen and shows the reason
+   * instead of opening a chat whose model has no key behind it.
+   */
+  blocked?: boolean
   done: boolean
 }
 export type FarmOptions = {
@@ -38,6 +42,7 @@ export type FarmOptions = {
   onState?: (state: FarmState) => void
   stopped?: () => boolean
   node?: string
+  browser?: string
   script?: string
   launcher?: string
   /** Fetches the registrar's launcher into its home when the machine has none; the build's own release by default. */
@@ -120,7 +125,7 @@ export const poolTotal = () => PROVIDERS.reduce((sum, provider) => sum + countKe
 
 // The chat opens on TokenHarbor's free model, so an account on that backend is what "ready" means: a
 // pool holding only the other backend would open the chat onto a model with no key behind it.
-const READY_PROVIDER = "tokenharbor"
+export const READY_PROVIDER = "tokenharbor"
 const READY_KIND = PROVIDERS.find((provider) => provider.id === READY_PROVIDER)?.kind ?? "thk"
 export const readyKeys = () => countKeys(READY_KIND)
 
@@ -128,6 +133,44 @@ export const farmGoal = () => {
   const value = Number(process.env.TJK_FARM_GOAL ?? DEFAULT_GOAL)
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_GOAL
 }
+
+// The model the chat opens on once the farm has an account, on its deepest thinking level.
+export const DEFAULT_MODEL_ID = "deepseek-v4.1-flash:free"
+export const DEFAULT_VARIANT = "max"
+
+type ModelChoice = { readonly providerID: string; readonly id: string; readonly cost: readonly { readonly input: number }[] }
+
+/**
+ * Whether the chat should open on the lane default: a farmed TokenHarbor account exists and the model in
+ * use is not one of its own already. A machine that never farmed one - or that already sits on a
+ * TokenHarbor model - keeps whatever the user or its config chose.
+ */
+export const shouldPickDefaultModel = (ready: number, min: number, currentProviderID: string | undefined) =>
+  ready >= min && currentProviderID !== READY_PROVIDER
+
+/**
+ * The model to stand in with when the one in use is no longer offered: the lane default while the
+ * catalogue still lists it, otherwise the first free TokenHarbor model, otherwise nothing (leave the
+ * selection alone rather than move it to a provider this build does not run on).
+ */
+export const replacementModel = (models: readonly ModelChoice[]) => {
+  const free = (model: ModelChoice) => model.cost.length > 0 && model.cost.every((cost) => cost.input === 0)
+  const listed = (id: string) => models.some((model) => model.providerID === READY_PROVIDER && model.id === id)
+  if (listed(DEFAULT_MODEL_ID)) return { providerID: READY_PROVIDER, modelID: DEFAULT_MODEL_ID }
+  const next = models.find((model) => model.providerID === READY_PROVIDER && free(model))
+  return next === undefined ? undefined : { providerID: next.providerID, modelID: next.id }
+}
+
+/**
+ * The model to move to after the catalogue changed, or undefined to leave the selection exactly where it
+ * is. A model that is still offered is never touched - a refresh republishes the list, it does not move the
+ * user - and a model that is gone is replaced only within this lane.
+ */
+export const staleModelReplacement = (
+  current: { readonly providerID: string; readonly modelID: string } | undefined,
+  available: boolean,
+  models: readonly ModelChoice[],
+) => (current === undefined || available ? undefined : replacementModel(models))
 
 // The registrar lives in its own hidden folder and ships as the harvester's self-extracting launcher
 // (`run.sh`: a shell head, a marker, then the obfuscated `run_headless.js` as base64). The farm runs
@@ -220,6 +263,67 @@ export const findNode = () => {
   return undefined
 }
 
+// The registrar drives a real browser, and Cloudflare refuses the Chromium Playwright bundles, so a
+// machine without Chrome, Edge, Brave or Chromium cannot make an account at all. This mirrors the
+// registrar own detector (bulk-key-harvester), leaving out the bundled browser it never uses.
+const BROWSER_NAMES = [
+  "google-chrome-stable",
+  "google-chrome",
+  "microsoft-edge-stable",
+  "microsoft-edge",
+  "brave-browser",
+  "brave",
+  "chromium",
+  "chromium-browser",
+]
+const BROWSER_DIRS = ["/snap/bin", "/usr/bin", "/usr/local/bin", "/opt"]
+const MAC_BROWSERS = [
+  "Google Chrome.app/Contents/MacOS/Google Chrome",
+  "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "Brave Browser.app/Contents/MacOS/Brave Browser",
+  "Chromium.app/Contents/MacOS/Chromium",
+]
+const WINDOWS_BROWSERS = [
+  "Google/Chrome/Application/chrome.exe",
+  "Microsoft/Edge/Application/msedge.exe",
+  "BraveSoftware/Brave-Browser/Application/brave.exe",
+  "Chromium/Application/chrome.exe",
+]
+
+/** The first installed browser the registrar can drive, or undefined when the machine has none. */
+export const findBrowser = () => {
+  // An empty TJK_FARM_BROWSER says "this machine has none", which a test needs to reach the notice.
+  if (process.env.TJK_FARM_BROWSER !== undefined) return process.env.TJK_FARM_BROWSER || undefined
+  const windows = process.platform === "win32"
+  const sep = windows ? ";" : ":"
+  const dirs = (process.env.PATH ?? "")
+    .split(sep)
+    .filter(Boolean)
+    .concat(windows ? [] : BROWSER_DIRS)
+  for (const dir of dirs)
+    for (const name of BROWSER_NAMES) {
+      const candidate = join(dir, windows ? `${name}.exe` : name)
+      if (existsSync(candidate)) return candidate
+    }
+  const roots =
+    process.platform === "darwin"
+      ? { dirs: ["/Applications", join(homedir(), "Applications")], apps: MAC_BROWSERS }
+      : windows
+        ? {
+            dirs: [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"], process.env["LOCALAPPDATA"]].filter(
+              (value): value is string => typeof value === "string",
+            ),
+            apps: WINDOWS_BROWSERS,
+          }
+        : { dirs: [], apps: [] }
+  for (const root of roots.dirs)
+    for (const app of roots.apps) {
+      const candidate = join(root, app)
+      if (existsSync(candidate)) return candidate
+    }
+  return undefined
+}
+
 const alive = (pid: number) => {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
@@ -300,21 +404,36 @@ export const farm = async (options: FarmOptions = {}) => {
   syncPool()
   emit()
 
+  const node = options.node ?? findNode()
+  const browser = options.browser ?? findBrowser()
+  // A machine that cannot make the first account gets the gate notice instead of a chat whose model has
+  // no key behind it. A pool that already holds a TokenHarbor key opens the chat anyway, so a working
+  // install never depends on this machine still being able to farm.
+  if ((!node || !browser) && readyKeys() < min) {
+    emit({
+      done: true,
+      blocked: true,
+      error:
+        !node
+          ? "Registering an account needs Node.js 20 or newer (https://nodejs.org). Install it, then start again."
+          : "Registering an account needs Google Chrome, Microsoft Edge, Brave, or Chromium. Install one, then start again.",
+    })
+    return
+  }
+
   // Prefer the launcher: it installs the registrar and its Playwright dependency on first use, so a
   // fresh machine needs nothing preinstalled. A hand-installed `run_headless.js` still works.
   let launch = options.launcher ?? (existsSync(launcherPath()) ? launcherPath() : undefined)
-  const node = options.node ?? findNode()
   const script = options.script ?? harvestScriptPath()
   if (!launch && !existsSync(script) && (await (options.downloadLauncher ?? downloadLauncher)(launcherPath())))
     launch = launcherPath()
   if (!launch && (!node || !existsSync(script))) {
     // Say why instead of handing a chat with no key behind it: a fresh machine has no registrar yet, and
-    // the interpreter that runs one is not something this build can carry.
-    // `unavailable` lets the gate hand the screen over when no account can be made; without it the
-    // setup screen would sit here forever while the pool stays empty.
+    // the interpreter that runs one is not something this build can carry. The gate keeps this screen
+    // and shows the reason, so the user is never left with a model that has no key under it.
     emit({
       done: true,
-      unavailable: true,
+      blocked: readyKeys() < min,
       error: node
         ? "Could not fetch the account registrar. Check the connection and start again."
         : "Registering an account needs Node.js 20 or newer (https://nodejs.org). Install it, then start again.",
@@ -365,7 +484,7 @@ export const farm = async (options: FarmOptions = {}) => {
       const short = providers.filter((provider) => countKeys(provider.kind) < goal)
       emit({
         error: `farm berhenti: ${short.map((provider) => provider.id).join(", ")} gagal berulang`,
-        unavailable: true,
+        blocked: readyKeys() < min,
         done: true,
       })
       return

@@ -38,8 +38,10 @@ export const setFetchAuthFallback = (resolver: typeof authFallback) => {
 // no connection, so its model settings carry whatever key the plugin happened to read at load (or the
 // `pool` placeholder), and the SDK sends that on every call. Naming a fresh pooled key here makes the
 // pool rotate per request instead of re-spending one captured key until it is throttled, and keeps a
-// fresh install from paying a 401 for the placeholder before the fallback below can fix it.
-let authInject: ((url: string, authorization: string | undefined) => string | undefined) | undefined
+// fresh install from paying a 401 for the placeholder before the fallback below can fix it. Like the
+// fallback's entries, one may name its own URL: Cloudflare Workers AI keeps the account id in the path,
+// so moving to the next account's key has to move the URL with it on the first attempt too.
+let authInject: ((url: string, authorization: string | undefined) => AuthAlternate | undefined) | undefined
 export const setFetchAuthInject = (resolver: typeof authInject) => {
   authInject = resolver
 }
@@ -185,14 +187,24 @@ export const fetchLayer = (fetch?: Fetch) =>
         const headers = new Headers(input instanceof Request ? input.headers : undefined)
         new Headers(init?.headers).forEach((value, name) => headers.set(name, value))
         const current = headers.get("authorization") ?? undefined
+        // The hook may name one credential, or one that also moves the URL. Both forms are read the
+        // same way the fallback's entries are, so a first attempt can retarget.
         const injected = authInject?.(url, current)
-        let first: RequestInit | undefined
-        if (injected !== undefined && injected !== current) {
+        const first = (() => {
+          if (injected === undefined) return undefined
+          const entry = typeof injected === "string" ? { authorization: injected } : injected
+          const authorization = entry.authorization ?? current
           const named = new Headers(headers)
-          named.set("authorization", injected)
-          first = { ...(init ?? {}), headers: named }
-        }
-        const response = await send(first)
+          if (authorization !== undefined) named.set("authorization", authorization)
+          // A plain credential that names the one already carried changes nothing, so the request
+          // leaves exactly as the caller built it.
+          if (entry.url === undefined && (authorization === undefined || authorization === current)) return undefined
+          return { init: { ...(init ?? {}), headers: named }, target: entry.url, authorization }
+        })()
+        // The credential the first attempt actually left with. A fallback walks *from* it, so an entry
+        // the injection already spent is never offered a second time.
+        const spent = first?.authorization ?? current
+        const response = await send(first?.init, undefined, first?.target)
         // TJK: a pool that held no key when this process started leaves the provider's own placeholder
         // in the header, and TokenHarbor answers that with 401 (invalid_api_key) rather than a quota
         // refusal. The pool is the fix, so a rejected credential is walked the same way a refused one
@@ -212,16 +224,16 @@ export const fetchLayer = (fetch?: Fetch) =>
         // bucket is often already spent, and the source IP is spent too. Measured on one fresh exit at
         // one instant: no key -> 200, `Bearer public` -> 200, the connected workspace token -> 429.
         // So settle on a key with budget before touching the egress, then move the egress under it.
-        const offered = authFallback?.(url, current)
+        const offered = authFallback?.(url, spent)
         // The hook may name one key or a pool; a pool is walked in order. `public` comes first, and it
         // is the one measured to answer when the workspace token does not.
         const alternates = (Array.isArray(offered) ? offered : offered === undefined ? [] : [offered])
           .map((entry) => (typeof entry === "string" ? { authorization: entry } : entry))
           .filter(
             (entry): entry is { authorization: string; url?: string } =>
-              typeof entry.authorization === "string" && entry.authorization.length > 0 && entry.authorization !== current,
+              typeof entry.authorization === "string" && entry.authorization.length > 0 && entry.authorization !== spent,
           )
-        let key = current
+        let key = spent
         // A refusal that names a throttled provider is this key running out (TokenHarbor: ~2 requests
         // per key, then a cooldown), so the next key of the pool is spent for it. Only the free tier's
         // own body decides whether the egress moves, so an ordinary rate limit never walks the proxies.
