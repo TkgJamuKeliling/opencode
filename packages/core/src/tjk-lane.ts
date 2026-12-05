@@ -117,16 +117,28 @@ const rotated = <T>(lane: Lane, list: T[]): T[] => {
   return [...list.slice(start), ...list.slice(0, start)]
 }
 
+// TJK: a TokenHarbor key now serves its whole two-request budget before the next is named. Naming a
+// fresh key per request made one address arrive as a new account on every call, and TokenHarbor answers
+// a burst of distinct accounts with "many free accounts are sharing this network address" (measured
+// 2026-12-05: about a hundred pooled keys fired at once drew it, while the same keys sent one at a time,
+// or one key reused across its budget, did not). So the current key is reused until the provider refuses
+// it, and the refusal walk below is the only thing that advances it.
+let thkIndex = 0
+const thkHead = () => {
+  const keys = pooled().tokenharbor
+  return keys.length === 0 ? undefined : keys[thkIndex % keys.length]
+}
+
 // TJK: the credential the first attempt leaves with. A pool-backed provider has no connection, so its
 // model settings carry whatever key the plugin read at load (or its `pool` placeholder) - one static
 // header for every call, which re-spends one key until it throttles and never truly rotates. Naming the
-// head of the rotated pool here spends a fresh credential per request; the refusal walk below still
-// covers the key that runs into its own short cooldown. Cloudflare keeps the account id in the path,
-// so its entry names the URL with the key: an account can only be spent by moving the URL too.
+// current pooled key here spends one credential up to its own short cooldown, then the refusal walk
+// below moves to the next. Cloudflare keeps the account id in the path, so its entry names the URL with
+// the key: an account can only be spent by moving the URL too.
 setFetchAuthInject((url) => {
   if (TOKENHARBOR.test(url)) {
-    const keys = pooled().tokenharbor
-    return keys.length === 0 ? undefined : `Bearer ${rotated("thk", keys)[0]}`
+    const key = thkHead()
+    return key === undefined ? undefined : `Bearer ${key}`
   }
   if (BAZAARLINK.test(url)) {
     const keys = pooled().bazaarlink
@@ -202,13 +214,12 @@ const HOP_AWAIT_MS = 20_000
 // Only the second is worth another address - the key pool already covers the first - and moving on a
 // short window would spend a tunnel hop for a cooldown that was about to end anyway.
 const NETWORK_WINDOW = /(?:\d+\s*(?:m(?:in(?:ute)?s?)?|h(?:our)?s?))(?:\s*\d+\s*s)?/i
+// The shared-address refusal ("many free accounts are sharing this network address") is the key's own,
+// not the network's: measured 2026-12-05, another pooled key answers 200 from the same address at the
+// same instant, and a fresh egress does not clear it. Rotating the key is what clears it, so the key
+// pool handles it and it never spends a tunnel hop that would land somewhere no better.
 export const networkRefusal = (body: string) =>
-  (/rate_limit_exceeded/i.test(body) && /(?:next request|try again)\s+in/i.test(body) && NETWORK_WINDOW.test(body)) ||
-  // The other refusal shape names the network outright ("many free accounts are sharing this network
-  // address"). It carries no countdown, but it is not the key's cooldown either - a fresh egress is
-  // exactly what clears it - so it is read as the network's refusal and lets the lane hop, instead of
-  // marching every pooled key into the same walled address and leaving the turn hanging.
-  /sharing this network address/i.test(body)
+  /rate_limit_exceeded/i.test(body) && /(?:next request|try again)\s+in/i.test(body) && NETWORK_WINDOW.test(body)
 
 setFetchRefusalTest((url, body) => {
   if (!TOKENHARBOR.test(url) && !BAZAARLINK.test(url)) return false
@@ -231,7 +242,11 @@ setFetchAuthFallback((url, authorization) => {
       emptyPoolWarned = true
       console.error("tjk-lane: the TokenHarbor pool is empty; run `bun run tjk/sync-pool.ts` to fold the farm's keys back in")
     }
-    return rotated("thk", poolNow.tokenharbor).map((key) => `Bearer ${key}`)
+    // The key this request left with is refused, so step past it: the alternates below and the next
+    // request both land on the next account instead of re-spending a key the provider already answered.
+    if (authorization === `Bearer ${poolNow.tokenharbor[thkIndex % poolNow.tokenharbor.length]}`) thkIndex++
+    const start = poolNow.tokenharbor.length === 0 ? 0 : thkIndex % poolNow.tokenharbor.length
+    return [...poolNow.tokenharbor.slice(start), ...poolNow.tokenharbor.slice(0, start)].map((key) => `Bearer ${key}`)
   }
   if (BAZAARLINK.test(url)) return rotated("bl", poolNow.bazaarlink).map((key) => `Bearer ${key}`)
   if (CLOUDFLARE.test(url)) {
