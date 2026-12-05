@@ -13,6 +13,9 @@ const scratch = () => {
   process.env.OPENCODE_TJK_POOL = join(dir, "tjk-pool.txt")
   process.env.TJK_FARM_NODE = process.execPath
   process.env.TJK_FARM_OUT = dir
+  // The registrar's own home holds the machine-wide per-provider lock; pointing it at the scratch
+  // folder keeps a lock left by a real farmer on this machine out of the test.
+  process.env.TH_HOME = dir
   process.env.TJK_FARM_LAUNCHER = join(dir, "no-launcher.sh")
   // A stub stands in for the browser as well: findBrowser reads this variable first, so the farm tests do
   // not depend on which browsers the machine running them happens to have.
@@ -234,6 +237,19 @@ test("adopts a run that is already going instead of starting a second one", asyn
   process.env.TJK_FARM_SCRIPT = stub(dir)
   // A live pid in the slot is what a previous launch leaves behind; this launch must not double it.
   writeFileSync(join(dir, "farm-tokenharbor.pid"), String(process.pid))
+
+  const deadline = Date.now() + 200
+  await farm({ min: 1, goal: 1, delayMs: 10, providers: ["tokenharbor"], stopped: () => Date.now() > deadline })
+
+  expect(() => readFileSync(join(dir, "tokenharbor"), "utf8")).toThrow()
+})
+
+test("adopts a farmer another channel locked, instead of starting a second", async () => {
+  const dir = scratch()
+  process.env.TJK_FARM_SCRIPT = stub(dir)
+  // The registrar's own lock, in the shared home, is what a farmer from another channel - or one
+  // left behind by an uninstall - leaves behind. This launch must not start a second on it.
+  writeFileSync(join(dir, "farm-tokenharbor.lock"), JSON.stringify({ pid: process.pid, out: "/somewhere/else" }))
 
   const deadline = Date.now() + 200
   await farm({ min: 1, goal: 1, delayMs: 10, providers: ["tokenharbor"], stopped: () => Date.now() > deadline })

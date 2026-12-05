@@ -337,9 +337,25 @@ const alive = (pid: number) => {
 // One file per provider holding its registrar's pid. It is what keeps a second launch from starting a
 // duplicate farmer on a provider that is already being farmed.
 const pidFile = (provider: Provider) => join(harvestOutDir(), `farm-${provider.id}.pid`)
+// The registrar also takes a lock in its own home, so no two runs of one provider share a mailbox
+// limit wherever they were started from. Reading it here means a farmer this folder never
+// recorded - one left behind by an uninstall, or one another channel started - still counts as
+// 'already farming', so this launch neither starts a duplicate nor blames itself for the accounts
+// the duplicate was making elsewhere.
+const lockFile = (provider: Provider) => join(harvestHome(), `farm-${provider.id}.lock`)
+const lockHolder = (provider: Provider) => {
+  try {
+    const held = JSON.parse(tryRead(lockFile(provider)) ?? "") as { pid?: unknown }
+    const pid = Number(held?.pid)
+    return alive(pid) ? pid : undefined
+  } catch {
+    return undefined
+  }
+}
 const runningPid = (provider: Provider) => {
-  const pid = Number(tryRead(pidFile(provider))?.trim())
-  return alive(pid) ? pid : undefined
+  const recorded = Number(tryRead(pidFile(provider))?.trim())
+  if (alive(recorded)) return recorded
+  return lockHolder(provider)
 }
 
 // A detached farmer can outlive its own browser: closing the lid kills the browser and the tunnel, and
