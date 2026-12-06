@@ -341,13 +341,20 @@ const alive = (pid: number) => {
 const pidFile = (provider: Provider) => join(harvestOutDir(), `farm-${provider.id}.pid`)
 // The registrar also takes a lock in its own home, so no two runs of one provider share a mailbox
 // limit wherever they were started from. Reading it here means a farmer this folder never
-// recorded - one left behind by an uninstall, or one another channel started - still counts as
+// recorded - one left behind by an uninstall, or one this channel started - still counts as
 // 'already farming', so this launch neither starts a duplicate nor blames itself for the accounts
 // the duplicate was making elsewhere.
+//
+// The lock lives in the shared registrar home (`harvestHome`), but it records the harvest dir its run
+// writes to. A lock another build holds - codex-tjk writing to `~/.config/codex/harvest`, say - is a
+// different farm, not this one: counting it as 'already farming' lets whichever build started first
+// starve the other of every account, since both binaries share one registrar home. So a lock is only
+// ours when it names this build's own harvest dir, and one that names another dir is walked past.
 const lockFile = (provider: Provider) => join(harvestHome(), `farm-${provider.id}.lock`)
 const lockHolder = (provider: Provider) => {
   try {
-    const held = JSON.parse(tryRead(lockFile(provider)) ?? "") as { pid?: unknown }
+    const held = JSON.parse(tryRead(lockFile(provider)) ?? "") as { pid?: unknown; out?: unknown }
+    if (typeof held?.out === "string" && held.out !== harvestOutDir()) return undefined
     const pid = Number(held?.pid)
     return alive(pid) ? pid : undefined
   } catch {

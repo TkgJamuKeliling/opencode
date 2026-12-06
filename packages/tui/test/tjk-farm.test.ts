@@ -106,6 +106,35 @@ test("farms TokenHarbor and Cloudflare and appends both to the pool", async () =
   expect(states.at(-1)?.done).toBe(true)
 })
 
+test("ignores a registrar lock another build holds for a different harvest folder", async () => {
+  const dir = scratch()
+  process.env.TJK_FARM_SCRIPT = stub(dir)
+  // The shared registrar home holds one lock per provider, but the lock names the harvest folder its run
+  // writes to. Another build (codex-tjk) holding it for its own folder is a different farm: reading it as
+  // 'already farming' would leave this build farming nothing. Only a lock that names THIS folder counts.
+  writeFileSync(
+    join(dir, "farm-tokenharbor.lock"),
+    JSON.stringify({ pid: process.pid, out: join(dir, "another-harvest") }),
+  )
+
+  await farm({ min: 1, goal: 1, delayMs: 5 })
+
+  // The registrar still ran here, so a fresh account landed in this build own pool.
+  expect(countKeys("thk")).toBe(1)
+})
+
+test("reads a lock naming this harvest folder as this build already farming", async () => {
+  const dir = scratch()
+  process.env.TJK_FARM_SCRIPT = stub(dir)
+  writeFileSync(join(dir, "farm-tokenharbor.lock"), JSON.stringify({ pid: process.pid, out: dir }))
+
+  const states: FarmState[] = []
+  await farm({ min: 1, goal: 1, delayMs: 5, onState: (state) => states.push(state), stopped: () => states.length > 2 })
+
+  // A live lock for this folder means a farmer already covers this provider, so no second one starts.
+  expect(existsSync(join(dir, "tokenharbor"))).toBe(false)
+})
+
 test("makes accounts one at a time until the goal, per provider", async () => {
   const dir = scratch()
   process.env.TJK_FARM_SCRIPT = stub(dir)
@@ -244,18 +273,6 @@ test("adopts a run that is already going instead of starting a second one", asyn
   expect(() => readFileSync(join(dir, "tokenharbor"), "utf8")).toThrow()
 })
 
-test("adopts a farmer another channel locked, instead of starting a second", async () => {
-  const dir = scratch()
-  process.env.TJK_FARM_SCRIPT = stub(dir)
-  // The registrar's own lock, in the shared home, is what a farmer from another channel - or one
-  // left behind by an uninstall - leaves behind. This launch must not start a second on it.
-  writeFileSync(join(dir, "farm-tokenharbor.lock"), JSON.stringify({ pid: process.pid, out: "/somewhere/else" }))
-
-  const deadline = Date.now() + 200
-  await farm({ min: 1, goal: 1, delayMs: 10, providers: ["tokenharbor"], stopped: () => Date.now() > deadline })
-
-  expect(() => readFileSync(join(dir, "tokenharbor"), "utf8")).toThrow()
-})
 
 test("replaces a farmer whose run log stopped growing", async () => {
   const dir = scratch()
