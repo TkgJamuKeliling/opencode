@@ -6,6 +6,10 @@ import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
+import { Combo } from "../../combo.js"
+import { Config } from "../../config.js"
+import { ModelResolver } from "../../model-resolver.js"
+import { Provider } from "../../provider.js"
 import { ServerHandoff } from "../../codemode/handoff-signal.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
@@ -42,6 +46,8 @@ import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
 import { MAX_STEPS_PROMPT } from "./max-steps.js"
 
+const COMBO = Provider.ID.make("combo")
+
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
 
@@ -68,6 +74,8 @@ const layer = Layer.effect(
     const pty = yield* PersistentPty.Service
     const handoff = yield* ServerHandoff.Service
     const signatures = yield* ThinkingSignature.Service
+    const config = yield* Config.Service
+    const resolver = yield* ModelResolver.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
 
@@ -275,88 +283,117 @@ const layer = Layer.effect(
         }
         yield* compaction.precompute(Effect.succeed(loaded), estimate)
         const stepLimitReached = loaded.agent.info.steps !== undefined && step >= loaded.agent.info.steps
-        const transcript = SessionModelRequest.baseTranscript({
-          agent: loaded.agent.info,
-          model: loaded.model,
-          tools: loaded.tools,
-          initial: loaded.initial,
-          messages: loaded.messages,
-        })
-        const prepared = yield* context.request
-          .primary({
-            session: loaded.session,
-            agent: loaded.agent.id,
-            model: loaded.model,
-            tools: loaded.tools,
-            system: transcript.system,
-            messages: stepLimitReached
-              ? [...transcript.messages, Message.assistant(MAX_STEPS_PROMPT)]
-              : transcript.messages,
-            // Keep tool definitions on the final Step to preserve the provider's cached prefix.
-            toolChoice: stepLimitReached ? "none" : undefined,
-            webSocket: "session",
-            inputTokens: estimate,
-          })
-          .pipe(
-            // The hook event holds every message from before images are bounded, screenshots included, and is a separate
-            // copy once a plugin hook has rewritten it. The step and its tool callbacks live as long as the slowest tool,
-            // so they keep only what they use.
-            Effect.map((prepared) => ({
-              request: prepared.request,
-              options: prepared.options,
-              retry: prepared.retry,
-              executeTool: prepared.executeTool,
-            })),
-          )
         const activeCwd = yield* cwd.current(sessionID)
         const endsTurnTool =
           (yield* flags.enabled("codemode_agents")) &&
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
-        const outcome = yield* steps
-          .attempt({
-            isLocationClosed: lifecycle.isClosed,
-            interruption,
-            stopReason,
-            handoffPrepared: pty.handoffPrepared,
-            // Flag off sees exactly the daemon ticket, as on dev.
-            codeModeHandoffPrepared: () => flags.current().full_codemode.enabled && handoff.active(),
-            sessionID,
-            assistantMessageID,
-            agent: loaded.agent.id,
-            model: loaded.model,
-            prepared: {
-              ...prepared,
-              // A tool call can arrive during a reload; its permission check reads the session's agent.
-              executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
-            },
-            ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
-            retryAttempt,
-            retry: (cause, error, proposed) =>
-              retry.decide({
-                cause,
-                error,
+        // Build the request for one member and run it. A combo rebuilds this per member, so the identity, the
+        // tool set and the context cap all belong to the member that answers, not to the combo name.
+        const attemptMember = (model: SessionContext.Loaded["model"]) =>
+          Effect.gen(function* () {
+            const transcript = SessionModelRequest.baseTranscript({
+              agent: loaded.agent.info,
+              model,
+              tools: loaded.tools,
+              initial: loaded.initial,
+              messages: loaded.messages,
+            })
+            const prepared = yield* context.request
+              .primary({
+                session: loaded.session,
                 agent: loaded.agent.id,
-                model: loaded.model.ref,
-                hook: prepared.retry,
-                retry: proposed,
-              }),
-            recoverContinuation,
-            recoverOverflow: Effect.suspend(() =>
-              recoverOverflow
-                ? compaction
-                    .compact({ reason: "overflow", context: loaded, estimate })
-                    .pipe(Effect.map((result) => result.status === "completed"))
-                : Effect.succeed(false),
-            ),
-            recoverSignature: Effect.sync(() => {
-              if (!recoverSignature) return false
-              signatures.reject(loaded.model)
-              return true
-            }),
+                model,
+                tools: loaded.tools,
+                system: transcript.system,
+                messages: stepLimitReached
+                  ? [...transcript.messages, Message.assistant(MAX_STEPS_PROMPT)]
+                  : transcript.messages,
+                // Keep tool definitions on the final Step to preserve the provider's cached prefix.
+                toolChoice: stepLimitReached ? "none" : undefined,
+                webSocket: "session",
+                inputTokens: estimate,
+              })
+              .pipe(
+                // The hook event holds every message from before images are bounded, screenshots included, and is a
+                // separate copy once a plugin hook has rewritten it. The step and its tool callbacks live as long
+                // as the slowest tool, so they keep only what they use.
+                Effect.map((prepared) => ({
+                  request: prepared.request,
+                  options: prepared.options,
+                  retry: prepared.retry,
+                  executeTool: prepared.executeTool,
+                })),
+              )
+            return yield* steps
+              .attempt({
+                isLocationClosed: lifecycle.isClosed,
+                interruption,
+                stopReason,
+                handoffPrepared: pty.handoffPrepared,
+                // Flag off sees exactly the daemon ticket, as on dev.
+                codeModeHandoffPrepared: () => flags.current().full_codemode.enabled && handoff.active(),
+                sessionID,
+                assistantMessageID,
+                agent: loaded.agent.id,
+                model,
+                prepared: {
+                  ...prepared,
+                  // A tool call can arrive during a reload; its permission check reads the session's agent.
+                  executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
+                },
+                ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
+                retryAttempt,
+                retry: (cause, error, proposed) =>
+                  retry.decide({
+                    cause,
+                    error,
+                    agent: loaded.agent.id,
+                    model: model.ref,
+                    hook: prepared.retry,
+                    retry: proposed,
+                  }),
+                recoverContinuation,
+                recoverOverflow: Effect.suspend(() =>
+                  recoverOverflow
+                    ? compaction
+                        .compact({ reason: "overflow", context: loaded, estimate })
+                        .pipe(Effect.map((result) => result.status === "completed"))
+                    : Effect.succeed(false),
+                ),
+                recoverSignature: Effect.sync(() => {
+                  if (!recoverSignature) return false
+                  signatures.reject(model)
+                  return true
+                }),
+              })
+              .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd))
           })
-          .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd))
+        // A combo rotates which member is tried first each turn and falls back through the rest of the order
+        // when a member asks for a retry, so one member being down never ends the turn. Any other model is the
+        // single member. `order` reads the same turn key within a turn, so the prompt cache is not broken.
+        const entries = yield* config.entries()
+        const combo = loaded.model.ref.providerID === COMBO ? Combo.find(entries, loaded.model.ref.id) : undefined
+        const turn = loaded.messages.findLast((message) => message.type === "user")?.id ?? sessionID
+        const members =
+          combo === undefined
+            ? []
+            : (yield* Effect.forEach(Combo.order(combo, turn), (ref) => resolver.resolve(ref), { concurrency: "unbounded" })).filter(
+                (member): member is SessionContext.Loaded["model"] => member !== undefined,
+              )
+        const outcome = yield* Effect.gen(function* () {
+          let retried: SessionStep.Outcome | undefined
+          for (const member of members.length === 0 ? [loaded.model] : members) {
+            const result = yield* attemptMember(member)
+            if (result._tag === "Retry") {
+              retried = result
+              continue
+            }
+            return result
+          }
+          return retried!
+        })
         retryAttempt = undefined
         const completed = yield* SessionStep.Outcome.$match(outcome, {
           Completed: Effect.fnUntraced(function* (outcome) {
@@ -504,6 +541,8 @@ export const node = makeLocationNode({
     aiClient,
     SessionContext.node,
     SessionModelTransport.node,
+    Config.node,
+    ModelResolver.node,
     SessionStore.node,
     SessionInbox.node,
     SessionCompaction.node,
