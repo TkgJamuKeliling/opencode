@@ -9,6 +9,9 @@ import {
   GIT_LOG_MAX_LINES,
   LS_EXT_SUMMARY_TOP,
   LS_NOISE_DIRS,
+  READ_NUMBERED_MIN_HIT_RATIO,
+  SEARCH_LIST_PER_DIR_MAX,
+  SEARCH_LIST_TOTAL_DIR_MAX,
   SMART_TRUNCATE_HEAD,
   SMART_TRUNCATE_MIN_LINES,
   SMART_TRUNCATE_TAIL,
@@ -505,4 +508,250 @@ export const pytest = filter("pytest", (input) => {
   const start = lines.findIndex((line) => RE_FAILURE_HEADER.test(line.trim()))
   if (start === -1) return text
   return lines.slice(start).join("\n").replace(/\n+$/, "")
+})
+
+const RE_NUMBERED_LINE = /^\s*\d+\|/
+
+/** A line-numbered file dump ("  N|content"), as Cursor or Codex read tools emit: keep head and tail, count the middle. */
+export const readNumbered = filter("read-numbered", (input) => {
+  const lines = input.split("\n")
+  if (lines.length < SMART_TRUNCATE_MIN_LINES) return input
+  const head = lines.slice(0, SMART_TRUNCATE_HEAD)
+  const tail = lines.slice(lines.length - SMART_TRUNCATE_TAIL)
+  const cut = lines.length - head.length - tail.length
+  return [...head, `... +${cut} lines truncated (file continues)`, ...tail].join("\n")
+})
+
+/** True when most non-empty sampled lines look like "N|content". */
+export const isLineNumbered = (lines: readonly string[]) => {
+  let hits = 0
+  let nonEmpty = 0
+  for (const line of lines.slice(0, 100)) {
+    if (line.length === 0) continue
+    nonEmpty++
+    if (RE_NUMBERED_LINE.test(line)) hits++
+  }
+  return nonEmpty >= 5 && hits / nonEmpty >= READ_NUMBERED_MIN_HIT_RATIO
+}
+
+/** Cursor's Glob result list: group the paths by parent directory and show basenames. */
+export const searchList = filter("search-list", (input) => {
+  const lines = input.split("\n")
+  if (lines.length === 0) return input
+  const header = lines[0] ?? ""
+  const paths: string[] = []
+  for (const raw of lines.slice(1)) {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith("- ")) paths.push(trimmed.slice(2))
+  }
+  if (paths.length === 0) return input
+  const byDir = new Map<string, string[]>()
+  for (const path of paths) {
+    const slash = path.lastIndexOf("/")
+    const dir = slash === -1 ? "." : path.slice(0, slash) || "/"
+    const name = slash === -1 ? path : path.slice(slash + 1)
+    const names = byDir.get(dir)
+    if (names) names.push(name)
+    else byDir.set(dir, [name])
+  }
+  const dirs = [...byDir.keys()].sort()
+  let out = `${header}\n${paths.length} files in ${dirs.length} dirs:\n\n`
+  for (const dir of dirs.slice(0, SEARCH_LIST_TOTAL_DIR_MAX)) {
+    const names = byDir.get(dir) ?? []
+    out += `${dir}/ (${names.length}):\n`
+    for (const name of names.slice(0, SEARCH_LIST_PER_DIR_MAX)) out += `  ${name}\n`
+    if (names.length > SEARCH_LIST_PER_DIR_MAX) out += `  +${names.length - SEARCH_LIST_PER_DIR_MAX}\n`
+    out += "\n"
+  }
+  if (dirs.length > SEARCH_LIST_TOTAL_DIR_MAX) out += `+${dirs.length - SEARCH_LIST_TOTAL_DIR_MAX} more dirs\n`
+  return out.replace(/\n+$/, "")
+})
+
+const GO_TEST_ACTIONS = new Set([
+  "run",
+  "pause",
+  "cont",
+  "pass",
+  "bench",
+  "fail",
+  "output",
+  "skip",
+  "start",
+  "build-output",
+  "build-fail",
+])
+
+interface GoTestEvent {
+  readonly Action?: string
+  readonly Package?: string
+  readonly Test?: string
+  readonly Output?: string
+  readonly Elapsed?: number
+  readonly ImportPath?: string
+  readonly FailedBuild?: string
+}
+
+const parseGoTestEvent = (line: string): GoTestEvent | null => {
+  // test2json may prefix the first record with a UTF-8 BOM.
+  const trimmed = line.trim().replace(/^\uFEFF/, "")
+  if (!trimmed.startsWith("{")) return null
+  let event: GoTestEvent
+  try {
+    event = JSON.parse(trimmed) as GoTestEvent
+  } catch {
+    return null
+  }
+  if (!event || typeof event !== "object" || typeof event.Action !== "string") return null
+  return event
+}
+
+/** True when the text begins with a `go test -json` stream. */
+export const isGoTestJson = (text: string) => {
+  for (const raw of text.split("\n")) {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith("go: downloading ")) continue
+    const event = parseGoTestEvent(trimmed)
+    if (!event || !GO_TEST_ACTIONS.has(event.Action!)) return false
+    if (event.Package || event.Test || event.Output !== undefined || event.Elapsed !== undefined) return true
+  }
+  return false
+}
+
+const compactGoPackage = (name: string | undefined) => {
+  if (!name) return "unknown"
+  const pos = name.lastIndexOf("/")
+  return pos === -1 ? name : name.slice(pos + 1)
+}
+
+interface GoTestPackage {
+  pass: number
+  fail: number
+  skip: number
+  failedTests: string[]
+  packageOutput: string[]
+  buildErrors: string[]
+  buildFailed: boolean
+  buildImport: string | undefined
+  packageFailed: boolean
+}
+
+/** `go test -json`: keep the summary and every output line of a failed test, never truncating failure output. */
+export const goTest = filter("go-test", (input) => {
+  if (!isGoTestJson(input)) return input
+  const packages = new Map<string, GoTestPackage>()
+  const buildByImport = new Map<string, string[]>()
+  const outputsByTest = new Map<string, string[]>()
+  const residual: string[] = []
+  const pkgFor = (name: string | undefined) => {
+    const key = name || "unknown"
+    const existing = packages.get(key)
+    if (existing) return existing
+    const created: GoTestPackage = {
+      pass: 0,
+      fail: 0,
+      skip: 0,
+      failedTests: [],
+      packageOutput: [],
+      buildErrors: [],
+      buildFailed: false,
+      buildImport: undefined,
+      packageFailed: false,
+    }
+    packages.set(key, created)
+    return created
+  }
+
+  for (const raw of input.split("\n")) {
+    const event = parseGoTestEvent(raw)
+    if (!event || !GO_TEST_ACTIONS.has(event.Action!)) {
+      if (raw.trim()) residual.push(raw)
+      continue
+    }
+    if (event.Action === "build-output") {
+      if (event.ImportPath && typeof event.Output === "string") {
+        const lines = buildByImport.get(event.ImportPath)
+        if (lines) lines.push(event.Output.trimEnd())
+        else buildByImport.set(event.ImportPath, [event.Output.trimEnd()])
+      }
+      continue
+    }
+    if (event.Action === "build-fail") continue
+    const pkg = pkgFor(event.Package)
+    if (event.Action === "output") {
+      if (typeof event.Output !== "string") continue
+      if (event.Test) {
+        const key = `${event.Package || "unknown"}\u0000${event.Test}`
+        const lines = outputsByTest.get(key)
+        if (lines) lines.push(event.Output.trimEnd())
+        else outputsByTest.set(key, [event.Output.trimEnd()])
+      } else if (event.Output.trim()) {
+        pkg.packageOutput.push(event.Output.trimEnd())
+      }
+      continue
+    }
+    if (event.Action === "pass" && event.Test) {
+      pkg.pass++
+      continue
+    }
+    if (event.Action === "skip" && event.Test) {
+      pkg.skip++
+      continue
+    }
+    if (event.Action !== "fail") continue
+    if (event.Test) {
+      pkg.fail++
+      pkg.failedTests.push(event.Test)
+    } else if (event.FailedBuild) {
+      pkg.buildFailed = true
+      pkg.buildImport = event.FailedBuild
+    } else {
+      pkg.packageFailed = true
+    }
+  }
+
+  let totalPass = 0
+  let totalFail = 0
+  let totalSkip = 0
+  let totalBuildFail = 0
+  let totalPkgFail = 0
+  for (const pkg of packages.values()) {
+    totalPass += pkg.pass
+    totalFail += pkg.fail
+    totalSkip += pkg.skip
+    if (pkg.buildFailed) {
+      pkg.buildErrors = buildByImport.get(pkg.buildImport ?? "") ?? []
+      totalBuildFail++
+    }
+    if (pkg.packageFailed && pkg.fail === 0 && !pkg.buildFailed) totalPkgFail++
+  }
+  if (totalPass === 0 && totalFail === 0 && totalBuildFail === 0 && totalPkgFail === 0) return input
+
+  const out: string[] = []
+  let header = `Go test: ${totalPass} passed, ${totalFail + totalBuildFail + totalPkgFail} failed`
+  if (totalSkip > 0) header += `, ${totalSkip} skipped`
+  out.push(`${header} in ${packages.size} packages`)
+  for (const [name, pkg] of packages) {
+    if (!pkg.packageFailed || pkg.fail > 0 || pkg.buildFailed) continue
+    out.push(`\n${compactGoPackage(name)} [FAIL]`)
+    for (const line of pkg.packageOutput) out.push(`  ${line.trim()}`)
+  }
+  for (const [name, pkg] of packages) {
+    if (!pkg.buildFailed) continue
+    out.push(`\n${compactGoPackage(name)} [build failed]`)
+    for (const line of pkg.buildErrors) {
+      const trimmed = line.trim()
+      if (trimmed && !trimmed.startsWith("#")) out.push(`  ${trimmed}`)
+    }
+  }
+  for (const [name, pkg] of packages) {
+    if (pkg.fail === 0) continue
+    out.push(`\n${compactGoPackage(name)} (${pkg.pass} passed, ${pkg.fail} failed)`)
+    for (const test of pkg.failedTests) {
+      out.push(`  [FAIL] ${test}`)
+      for (const line of outputsByTest.get(`${name}\u0000${test}`) ?? []) out.push(`     ${line.trim()}`)
+    }
+  }
+  const residualText = residual.join("\n").replace(/\n+$/, "")
+  if (residualText.trim()) out.push(`\n${residualText}`)
+  return out.join("\n").replace(/\n+$/, "")
 })

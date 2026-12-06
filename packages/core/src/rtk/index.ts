@@ -3,7 +3,25 @@
 // 9router's open-sse/rtk.
 
 import { DETECT_WINDOW, DISABLED_FILTERS, MIN_COMPRESS_SIZE, NORMALIZE_MIN_CHARS, RAW_CAP, SMART_TRUNCATE_MIN_LINES } from "./constants.js"
-import { buildOutput, dedupLog, find, gitDiff, gitLog, gitStatus, grep, ls, pytest, smartTruncate, tree, type Filter } from "./filters.js"
+import {
+  buildOutput,
+  dedupLog,
+  find,
+  gitDiff,
+  gitLog,
+  gitStatus,
+  goTest,
+  grep,
+  isGoTestJson,
+  isLineNumbered,
+  ls,
+  pytest,
+  readNumbered,
+  searchList,
+  smartTruncate,
+  tree,
+  type Filter,
+} from "./filters.js"
 
 const READ_TOOL_NAMES = new Set(["read", "read_file", "readfile", "read_file_v2", "view", "view_file"])
 
@@ -41,6 +59,7 @@ const RE_LS_ROW = /^[-dlbcps][rwx-]{9}/m
 const RE_LS_TOTAL = /^total \d+$/m
 const RE_PYTEST = /=== test session starts/
 const RE_NUMBERED = /^\s*\d+\|/
+const RE_SEARCH_LIST_HEADER = /^Result of search in '[^']*' \(total \d+ files?\):/
 
 const isGrepLine = (line: string) => {
   const first = line.indexOf(":")
@@ -74,6 +93,7 @@ const detectFilter = (text: string): Filter | null => {
   if (RE_GIT_DIFF.test(head) || RE_GIT_DIFF_HUNK.test(head)) return gitDiff
   if (RE_GIT_STATUS.test(head)) return gitStatus
   if (RE_PYTEST.test(head)) return pytest
+  if (isGoTestJson(head)) return goTest
   if (RE_BUILD_OUTPUT.test(head)) return buildOutput
   if (isMostlyPorcelain(head)) return gitStatus
   const lines = head.split("\n")
@@ -82,6 +102,8 @@ const detectFilter = (text: string): Filter | null => {
   if (nonEmpty.length >= 3 && nonEmpty.every(isPathLike)) return find
   if (RE_TREE_GLYPH.test(head)) return tree
   if (RE_LS_TOTAL.test(head) || countMatches(head, RE_LS_ROW) >= 3) return ls
+  if (RE_SEARCH_LIST_HEADER.test(head)) return searchList
+  if (lines.length >= SMART_TRUNCATE_MIN_LINES && isLineNumbered(lines)) return readNumbered
   if (nonEmpty.length >= 5) return dedupLog
   if (text.split("\n").length >= SMART_TRUNCATE_MIN_LINES) return smartTruncate
   return null

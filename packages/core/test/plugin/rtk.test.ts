@@ -111,3 +111,36 @@ testEffect(layer({ rtk_compress: true })).effect("compresses a completed tool re
 testEffect(layer({ rtk_compress: false })).effect("leaves the tool result alone when off", () =>
   runCompress(status).pipe(Effect.map((text) => expect(text).toBe(status))),
 )
+
+test("compresses a go test -json stream to its failures and summary", () => {
+  const pkg = "example.com/mod/internal/service"
+  const events = [
+    { Action: "run", Test: "TestCreate", Package: pkg },
+    {
+      Action: "output",
+      Test: "TestCreate",
+      Package: pkg,
+      Output: "    service_test.go:42: create returned an unexpected conflict\n",
+    },
+    { Action: "fail", Test: "TestCreate", Package: pkg, Elapsed: 0.02 },
+    ...Array.from({ length: 12 }, (_, i) => ({ Action: "pass", Test: `TestOk${i}`, Package: pkg })),
+    { Action: "fail", Package: pkg },
+  ]
+  const input = events.map((event) => JSON.stringify(event)).join("\n")
+  expect(input.length).toBeGreaterThan(500)
+  const compressed = compressToolOutput(input, "shell")
+  expect(compressed).toContain("Go test: 12 passed, 1 failed in 1 packages")
+  expect(compressed).toContain("[FAIL] TestCreate")
+  expect(compressed).toContain("create returned an unexpected conflict")
+  expect(compressed).not.toContain("TestOk0")
+  expect(compressed.length).toBeLessThan(input.length)
+})
+
+test("groups a Cursor search list by directory", () => {
+  const paths = Array.from({ length: 60 }, (_, i) => `- src/package-${i % 4}/file-${i}.ts`)
+  const input = [`Result of search in '.' (total ${paths.length} files):`, ...paths].join("\n")
+  const compressed = compressToolOutput(input, "shell")
+  expect(compressed).toContain(`${paths.length} files in 4 dirs:`)
+  expect(compressed).toContain("package-0/ (15):")
+  expect(compressed.length).toBeLessThan(input.length)
+})

@@ -45,6 +45,8 @@ export const SMART_TRUNCATE_HEAD = 120
 export const SMART_TRUNCATE_TAIL = 60
 export const SMART_TRUNCATE_MIN_LINES = 250
 export const READ_NUMBERED_MIN_HIT_RATIO = 0.7
+export const SEARCH_LIST_PER_DIR_MAX = 10
+export const SEARCH_LIST_TOTAL_DIR_MAX = 20
 
 export const FILTERS = {
   GIT_DIFF: "git-diff",
@@ -58,6 +60,9 @@ export const FILTERS = {
   SMART_TRUNCATE: "smart-truncate",
   BUILD_OUTPUT: "build-output",
   PYTEST: "pytest",
+  READ_NUMBERED: "read-numbered",
+  SEARCH_LIST: "search-list",
+  GO_TEST: "go-test",
 } as const
 
 // Lossy shapes: a wrong guess drops content the model needs, so matching one leaves the text alone
@@ -66,5 +71,6 @@ export const DISABLED_FILTERS: ReadonlySet<string> = new Set([
   FILTERS.GIT_LOG,
   FILTERS.GIT_DIFF,
   FILTERS.GREP,
+  FILTERS.READ_NUMBERED,
   FILTERS.SMART_TRUNCATE,
 ])
