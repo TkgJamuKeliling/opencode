@@ -386,7 +386,9 @@ const layer = Layer.effect(
           let retried: SessionStep.Outcome | undefined
           for (const member of members.length === 0 ? [loaded.model] : members) {
             const result = yield* attemptMember(member)
-            if (result._tag === "Retry") {
+            // A failure before any output moves to the next member. Once a member has streamed, the retry
+            // stays on it (freshAssistant) so a partial answer is never followed by another model's.
+            if (result._tag === "Retry" && result.freshAssistant !== true) {
               retried = result
               continue
             }

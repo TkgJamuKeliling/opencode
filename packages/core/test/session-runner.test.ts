@@ -51,6 +51,7 @@ import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
 import { SessionRunner } from "@opencode/core/session/runner/index"
 import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
+import { ModelResolver } from "@opencode/core/model-resolver"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionUsage } from "@opencode/core/session/usage"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
@@ -151,6 +152,27 @@ const testModel = (id: string, limit: ModelLimit = defaultModelLimit): LanguageM
   })
 }
 const model = testModel("fake-model")
+// A combo is selected as the virtual model `combo/duo`, and the runner resolves each member through
+// ModelResolver. The member is a plain fake model so the request names the member that answered.
+const comboModel = LanguageModel.make({
+  id: "duo",
+  provider: "combo",
+  api: OpenAIChat.api.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
+const comboMember = (id: string) =>
+  LanguageModel.make({
+    id,
+    provider: "fake",
+    api: OpenAIChat.api.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+  })
+const resolveComboMember = (ref: Model.Ref) =>
+  Effect.succeed(
+    SessionRunnerModel.resolved(comboMember(String(ref.id)), {
+      capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+      cost: [],
+      limit: defaultModelLimit,
+    }),
+  )
 const defaultSystem = SessionSystemPrompt.make([])
 const identity = (providerID: string, id: string) =>
   ["# Your Model", `- Name: ${id}`, `- Provider ID: ${providerID}`, `- Model ID: ${id}`].join("\n")
@@ -248,6 +270,7 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     currentModel: model,
     compaction,
     modelResolveHook: resolvesModel,
+    modelResolverHook: (_ref: Model.Ref): Effect.Effect<ModelResolver.Resolved | undefined> => Effect.succeed(undefined),
     systemBaseline: "Initial context",
     systemRemoved: false,
     systemUnavailable: false,
@@ -386,6 +409,10 @@ const layer = Layer.unwrap(
           }),
         ),
     })
+    // Combos resolve their members here; the hook lets a scenario choose which member each ref becomes.
+    const modelResolver = Layer.mock(ModelResolver.Service)({
+      resolve: (ref) => (ref === undefined ? Effect.succeed(undefined) : state.modelResolverHook(ref)),
+    })
     const systemContextKey = Instructions.Key.make("test/context")
     const systemContext = Layer.mock(InstructionBuiltIns.Service, {
       load: () =>
@@ -454,6 +481,14 @@ const layer = Layer.unwrap(
           }),
         }),
       }),
+      // Decode through the config schema so string members like "fake/one" are accepted, as config loading does.
+      new Document({
+        type: "document",
+        info: Schema.decodeUnknownSync(Info)({
+          // rotate off keeps the member order fixed, so the runner scenarios do not depend on shared rotation state.
+          combo: [{ name: "duo", models: ["fake/one", "fake/two"], rotate: false }],
+        }),
+      }),
     ])
     const promptModels = Layer.mock(Model.Service, {
       get: () => Effect.undefined,
@@ -466,6 +501,7 @@ const layer = Layer.unwrap(
       Snapshot.node.replace(Snapshot.noopLayer),
       LayerNodePlatform.aiClient.replace(testLLM),
       SessionRunnerModel.node.replace(models),
+      ModelResolver.node.replace(modelResolver),
       InstructionBuiltIns.node.replace(systemContext),
       InstructionDiscovery.node.replace(instructionContext),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
@@ -1041,6 +1077,49 @@ const watchRename = Effect.fnUntraced(function* (sessionID: Session.ID) {
 })
 
 describe("SessionRunnerLLM", () => {
+  scenario("falls back to the next combo member when the first fails before output", function* (s) {
+    s.currentModel = comboModel
+    s.modelResolverHook = resolveComboMember
+    yield* s.admit("Answer with the combo")
+    // The first member fails before any output, so the step continues to the second member.
+    yield* s.llm.push(Stream.fail(providerUnavailable()))
+    yield* s.llm.push(TestLLM.text("Answered by two", "combo-two"))
+
+    yield* s.resume
+
+    expect(s.requests.map((request) => String(request.model.id))).toEqual(["one", "two"])
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      Expected.assistant({ finish: "stop" }, [Expected.text("Answered by two")]),
+    ])
+    // The member switch replaces the retry, so no retry is scheduled on the first member.
+    expect(yield* recordedEventTypes(sessionID)).not.toContain("session.retry.scheduled.1")
+  })
+
+  scenario("keeps the first combo member once it has streamed output", function* (s) {
+    s.currentModel = comboModel
+    s.modelResolverHook = resolveComboMember
+    yield* s.admit("Answer with the combo")
+    // The first member streams output and only then fails, so the retry stays on it.
+    yield* s.llm.push(
+      TestLLM.failAfter(
+        providerUnavailable(),
+        StreamEvent.textStart({ id: "combo-partial" }),
+        StreamEvent.textDelta({ id: "combo-partial", text: "Partial" }),
+      ),
+    )
+    yield* s.llm.push(TestLLM.text("Recovered on one", "combo-one-recovered"))
+
+    const scheduled = yield* subscribeRetries(s)
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Queue.take(scheduled)
+    yield* TestClock.adjust("2400 millis")
+    yield* Fiber.join(run)
+
+    // Both attempts name member one; the second member is never asked.
+    expect(s.requests.map((request) => String(request.model.id))).toEqual(["one", "one"])
+  })
+
   scenario("generates the title while the first model step is still running", function* (s) {
     yield* prepareTitleGeneration
 
