@@ -90,21 +90,26 @@ describe("tjk lane credential pool", () => {
     expect(seen.at(-1)).toBe("Bearer key-2")
   })
 
-  test("reuses the current tokenharbor key instead of naming a fresh one each request", async () => {
-    const seen: Array<string | null> = []
-    const stub: NonNullable<Parameters<typeof fetchLayer>[0]> = async (_input, init) => {
-      seen.push(new Headers(init?.headers).get("authorization"))
-      return Response.json({ ok: true })
+  test("rotates the tokenharbor pool, a fresh key each request", async () => {
+    const previous = process.env.OPENCODE_TJK_POOL
+    usePool("thk rot-1\nthk rot-2\nthk rot-3\n")
+    try {
+      const seen: Array<string | null> = []
+      const stub: NonNullable<Parameters<typeof fetchLayer>[0]> = async (_input, init) => {
+        seen.push(new Headers(init?.headers).get("authorization"))
+        return Response.json({ ok: true })
+      }
+
+      for (let i = 0; i < 3; i++)
+        expect(
+          await call(stub, { url: "https://tokenharbor.ai/v1/chat/completions", authorization: "Bearer pool" }),
+        ).toBe(200)
+
+      // One key per request, round-robin: three calls spend three distinct accounts.
+      expect(new Set(seen).size).toBe(3)
+    } finally {
+      process.env.OPENCODE_TJK_POOL = previous
     }
-
-    for (let i = 0; i < 3; i++)
-      expect(
-        await call(stub, { url: "https://tokenharbor.ai/v1/chat/completions", authorization: "Bearer pool" }),
-      ).toBe(200)
-
-    // One key serves every request until the provider refuses it, so one address never arrives as a
-    // fresh account on each call.
-    expect(new Set(seen).size).toBe(1)
   })
 
   test("spends a pooled cloudflare account on the first attempt, with the account id in the url", async () => {

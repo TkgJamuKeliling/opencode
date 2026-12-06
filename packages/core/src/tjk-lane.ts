@@ -118,24 +118,40 @@ const rotated = <T>(lane: Lane, list: T[]): T[] => {
   return [...list.slice(start), ...list.slice(0, start)]
 }
 
-// TJK: a TokenHarbor key now serves its whole two-request budget before the next is named. Naming a
-// fresh key per request made one address arrive as a new account on every call, and TokenHarbor answers
-// a burst of distinct accounts with "many free accounts are sharing this network address" (measured
-// 2026-12-05: about a hundred pooled keys fired at once drew it, while the same keys sent one at a time,
-// or one key reused across its budget, did not). So the current key is reused until the provider refuses
-// it, and the refusal walk below is the only thing that advances it.
-let thkIndex = 0
+// TJK: rotate TokenHarbor accounts round-robin, one per request, the way 9router does. Each key has a
+// small budget (measured: about two requests) and then names a cooldown, and a key that just refused
+// goes quiet for its own cooldown so the walk never re-spends it. A pool of hundreds outlasts that
+// cooldown several times over, so the lane keeps a fresh account in hand instead of leaning on one.
+// This is the lever TokenHarbor's own refusal answers to: it keys the wall to the account, not the
+// address ("many free accounts are sharing this network address"), so rotating the key clears it and a
+// tunnel hop would only spend minutes to arrive somewhere no better - see the shared-address note below.
+const THK_COOLDOWN_MS = 45_000
+const thkCooldown = new Map<string, number>()
+let thkCursor = 0
 const thkHead = () => {
   const keys = pooled().tokenharbor
-  return keys.length === 0 ? undefined : keys[thkIndex % keys.length]
+  const length = keys.length
+  if (length === 0) return undefined
+  const now = Date.now()
+  for (let step = 0; step < length; step++) {
+    const key = keys[(thkCursor + step) % length]
+    if ((thkCooldown.get(key) ?? 0) <= now) {
+      thkCursor = (thkCursor + step + 1) % length
+      return key
+    }
+  }
+  // Every key is still cooling: spend the next one anyway rather than leave the request keyless.
+  const key = keys[thkCursor % length]
+  thkCursor = (thkCursor + 1) % length
+  return key
 }
 
 // TJK: the credential the first attempt leaves with. A pool-backed provider has no connection, so its
 // model settings carry whatever key the plugin read at load (or its `pool` placeholder) - one static
 // header for every call, which re-spends one key until it throttles and never truly rotates. Naming the
-// current pooled key here spends one credential up to its own short cooldown, then the refusal walk
-// below moves to the next. Cloudflare keeps the account id in the path, so its entry names the URL with
-// the key: an account can only be spent by moving the URL too.
+// next pooled key here rotates one account per request, and the refusal walk below skips the ones
+// already cooling. Cloudflare keeps the account id in the path, so its entry names the URL with the
+// key: an account can only be spent by moving the URL too.
 setFetchAuthInject((url) => {
   if (TOKENHARBOR.test(url)) {
     const key = thkHead()
@@ -243,11 +259,19 @@ setFetchAuthFallback((url, authorization) => {
       emptyPoolWarned = true
       console.error("tjk-lane: the TokenHarbor pool is empty; run `bun run tjk/sync-pool.ts` to fold the farm's keys back in")
     }
-    // The key this request left with is refused, so step past it: the alternates below and the next
-    // request both land on the next account instead of re-spending a key the provider already answered.
-    if (authorization === `Bearer ${poolNow.tokenharbor[thkIndex % poolNow.tokenharbor.length]}`) thkIndex++
-    const start = poolNow.tokenharbor.length === 0 ? 0 : thkIndex % poolNow.tokenharbor.length
-    return [...poolNow.tokenharbor.slice(start), ...poolNow.tokenharbor.slice(0, start)].map((key) => `Bearer ${key}`)
+    // The key this request left with is refused: its short budget is spent, so it goes quiet for its own
+    // cooldown and the alternates lead with the keys that are ready, the cooling ones trailing.
+    const refusedKey =
+      authorization !== undefined && authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined
+    if (refusedKey !== undefined && refusedKey.length > 0) thkCooldown.set(refusedKey, Date.now() + THK_COOLDOWN_MS)
+    const now = Date.now()
+    const thkKeys = poolNow.tokenharbor
+    const start = thkKeys.length === 0 ? 0 : thkCursor % thkKeys.length
+    const ordered = thkKeys.length === 0 ? [] : [...thkKeys.slice(start), ...thkKeys.slice(0, start)]
+    return [
+      ...ordered.filter((key) => (thkCooldown.get(key) ?? 0) <= now),
+      ...ordered.filter((key) => (thkCooldown.get(key) ?? 0) > now),
+    ].map((key) => `Bearer ${key}`)
   }
   if (BAZAARLINK.test(url)) return rotated("bl", poolNow.bazaarlink).map((key) => `Bearer ${key}`)
   if (CLOUDFLARE.test(url)) {
