@@ -1,5 +1,6 @@
 import { createMemo, createSignal } from "solid-js"
 import { useConfig, useNewDesigns } from "../config"
+import { useClient } from "../context/client"
 import { useThemes } from "../context/theme"
 import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
@@ -22,6 +23,8 @@ type Setting = {
   keywords?: readonly string[]
   /** Under the "new-designs" experiment, enter opens this picker instead of cycling. ←/→ still cycle. */
   open?: (dialog: DialogContext) => void
+  /** TJK: the setting belongs in the server config too, so patch it there as well as cli.json. */
+  server?: boolean
 }
 
 export const settings: Setting[] = [
@@ -383,6 +386,7 @@ export const settings: Setting[] = [
     title: "Caveman",
     category: "Prompt",
     path: ["caveman"],
+    server: true,
     description: "Reply style: terse output, filler stripped. Off by default",
     default: "off",
     values: ["off", "lite", "full", "ultra", "wenyan-lite", "wenyan", "wenyan-ultra"],
@@ -392,6 +396,7 @@ export const settings: Setting[] = [
     title: "Ponytail",
     category: "Prompt",
     path: ["ponytail"],
+    server: true,
     description: "Code style: the smallest change that fully solves the task. Off by default",
     default: "off",
     values: ["off", "lite", "full", "ultra"],
@@ -401,6 +406,7 @@ export const settings: Setting[] = [
     title: "Compress tool output",
     category: "Tokens",
     path: ["rtk_compress"],
+    server: true,
     description: "Shrink command output with the RTK filters before the model reads it. Off by default",
     default: false,
     values: [false, true],
@@ -411,6 +417,7 @@ export const settings: Setting[] = [
     title: "RTK instruction",
     category: "Tokens",
     path: ["rtk_instruction"],
+    server: true,
     description: "Tell the agent to run shell commands through rtk. Off by default",
     default: false,
     values: [false, true],
@@ -423,12 +430,26 @@ export function settingID(setting: Setting) {
   return setting.path.join(".")
 }
 
+type CavemanLevel = "off" | "lite" | "full" | "ultra" | "wenyan-lite" | "wenyan" | "wenyan-ultra"
+type PonytailLevel = "off" | "lite" | "full" | "ultra"
+
+// A server-side setting is written to the server config, where the prompt and RTK plugins read it.
+function patchServer(client: ReturnType<typeof useClient>, key: string, value: unknown) {
+  const update = client.api.experimental.config.update
+  if (key === "caveman") return update({ caveman: value as CavemanLevel })
+  if (key === "ponytail") return update({ ponytail: value as PonytailLevel })
+  if (key === "rtk_compress") return update({ rtk_compress: value as boolean })
+  if (key === "rtk_instruction") return update({ rtk_instruction: value as boolean })
+  return Promise.resolve()
+}
+
 export function DialogConfig(props: { current?: string }) {
   const config = useConfig()
   const newDesigns = useNewDesigns()
   const dialog = useDialog()
   const toast = useToast()
   const themes = useThemes()
+  const client = useClient()
   const current = Math.max(
     0,
     settings.findIndex((setting) => settingID(setting) === props.current),
@@ -481,16 +502,22 @@ export function DialogConfig(props: { current?: string }) {
       : Math.min(setting.max!, Math.max(setting.min!, Number(current) + direction * setting.step!))
     if (next === current) return
     setSaving(true)
-    await config
-      .update((draft) => {
-        const parent = setting.path.slice(0, -1).reduce<Record<string, unknown>>((result, key) => {
-          if (!result[key] || typeof result[key] !== "object") result[key] = {}
-          return result[key] as Record<string, unknown>
-        }, draft)
-        parent[setting.path.at(-1)!] = next
-      })
-      .catch(toast.error)
-      .finally(() => setSaving(false))
+    try {
+      await config
+        .update((draft) => {
+          const parent = setting.path.slice(0, -1).reduce<Record<string, unknown>>((result, key) => {
+            if (!result[key] || typeof result[key] !== "object") result[key] = {}
+            return result[key] as Record<string, unknown>
+          }, draft)
+          parent[setting.path.at(-1)!] = next
+        })
+        .catch(toast.error)
+      // TJK: the prompt and RTK settings take effect on the server, so patch the server config too. cli.json
+      // keeps a copy only so this dialog can show the current value.
+      if (setting.server) await patchServer(client, setting.path[0]!, next).catch(toast.error)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (

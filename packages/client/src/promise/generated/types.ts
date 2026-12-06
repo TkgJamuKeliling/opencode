@@ -2710,6 +2710,12 @@ export type ConfigEntry =
           resource: string
           effect: "allow" | "deny"
         }>
+        combo?: Array<{
+          name: string
+          models: Array<ConfigModelShort | { providerID: string; model: string; variant?: string }>
+          rotate?: boolean
+          sticky?: number
+        }>
         agents?: {
           [x: string]: {
             model?: ConfigModelShort | { providerID: string; model: string; variant?: string }
@@ -2796,6 +2802,10 @@ export type ConfigEntry =
           keep?: { tokens?: number }
           buffer?: ConfigCompactionPercent | number
         }
+        caveman?: "off" | "lite" | "full" | "ultra" | "wenyan-lite" | "wenyan" | "wenyan-ultra"
+        ponytail?: "off" | "lite" | "full" | "ultra"
+        rtk_compress?: boolean
+        rtk_instruction?: boolean
         skills?: Array<string>
         commands?: {
           [x: string]: {
@@ -5436,6 +5446,18 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 export type ExperimentalConfigUpdateInput = {
   readonly shell?: string | null | undefined
   readonly agents?: { readonly title?: { readonly model?: string | null } } | undefined
+  readonly combo?:
+    | ReadonlyArray<{
+        readonly name: string
+        readonly models: ReadonlyArray<string>
+        readonly rotate?: boolean
+        readonly sticky?: number
+      }>
+    | undefined
+  readonly caveman?: "off" | "lite" | "full" | "ultra" | "wenyan-lite" | "wenyan" | "wenyan-ultra" | undefined
+  readonly ponytail?: "off" | "lite" | "full" | "ultra" | undefined
+  readonly rtk_compress?: boolean | undefined
+  readonly rtk_instruction?: boolean | undefined
 }
 
 export type ExperimentalConfigUpdateOutput = void

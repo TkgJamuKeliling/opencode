@@ -2247,7 +2247,15 @@ export function make(options: ClientOptions) {
             {
               method: "PATCH",
               path: `/api/experimental/config`,
-              body: { shell: input?.["shell"], agents: input?.["agents"] },
+              body: {
+                shell: input?.["shell"],
+                agents: input?.["agents"],
+                combo: input?.["combo"],
+                caveman: input?.["caveman"],
+                ponytail: input?.["ponytail"],
+                rtk_compress: input?.["rtk_compress"],
+                rtk_instruction: input?.["rtk_instruction"],
+              },
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,

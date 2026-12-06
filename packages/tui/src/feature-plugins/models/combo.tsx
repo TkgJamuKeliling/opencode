@@ -1,10 +1,22 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createSignal } from "solid-js"
-import { useConfig } from "../../config"
 import { useToast } from "../../ui/toast"
 
-// TJK: `/combo` names a set of models and saves it under `combo` in config. The combo then shows up in the
-// model picker as `combo/<name>` and rotates and falls back through its members (see core's combo domain).
+type ComboModel = { readonly providerID: string; readonly model: string; readonly variant?: string }
+type Combo = {
+  readonly name: string
+  readonly models: ReadonlyArray<ComboModel>
+  readonly rotate?: boolean
+  readonly sticky?: number
+}
+
+// A stored combo names its members as short "provider/model#variant" strings; the server decodes them.
+const shortModel = (model: ComboModel) =>
+  `${model.providerID}/${model.model}${model.variant ? `#${model.variant}` : ""}`
+
+// TJK: `/combo` names a set of models and saves it under `combo` in the SERVER config. The combo then shows
+// up in the model picker as `combo/<name>` and rotates and falls back through its members (see core's combo
+// domain). It must be the server config, because the combo provider and the runner run on the server.
 export default Plugin.define({
   id: "opencode.combo",
   setup(context) {
@@ -13,7 +25,6 @@ export default Plugin.define({
     context.ui.slot({
       append: "app",
       render() {
-        const config = useConfig()
         const toast = useToast()
 
         context.keymap.layer(() => ({
@@ -80,12 +91,24 @@ export default Plugin.define({
                     sticky = Math.max(1, Number(text ?? "1") || 1)
                   }
 
-                  await config.update((draft) => {
-                    const current = draft.combo ?? []
-                    draft.combo = [
-                      ...current.filter((combo: { readonly name?: string }) => combo.name !== name),
+                  // The combo provider and the runner read the server config, so save the combo there.
+                  const location = context.location
+                  const entries = await context.client.config.get({ location })
+                  const existing = entries.flatMap((entry) =>
+                    entry.type === "document" && Array.isArray(entry.info.combo)
+                      ? (entry.info.combo as ReadonlyArray<Combo>).map((combo) => ({
+                          name: combo.name,
+                          models: combo.models.map(shortModel),
+                          rotate: combo.rotate,
+                          sticky: combo.sticky,
+                        }))
+                      : [],
+                  )
+                  await context.client.experimental.config.update({
+                    combo: [
+                      ...existing.filter((combo) => combo.name !== name),
                       { name, models: picked, rotate: rotate === true, sticky },
-                    ]
+                    ],
                   })
                   toast.show({ message: `Combo ${name} saved`, variant: "success" })
                 } finally {

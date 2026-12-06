@@ -256,6 +256,12 @@ export const Info = Schema.Struct({
     description: "Show the release highlights once after OpenCode updates",
   }),
   mouse: Schema.optional(Schema.Boolean).annotate({ description: "Enable terminal mouse capture" }),
+  // TJK: the server-side prompt and RTK settings live in the server config, but cli.json mirrors them so
+  // /settings can show their current value without a server round-trip.
+  caveman: Schema.optional(Schema.String).annotate({ description: "Caveman prompt level (server setting)" }),
+  ponytail: Schema.optional(Schema.String).annotate({ description: "Ponytail prompt level (server setting)" }),
+  rtk_compress: Schema.optional(Schema.Boolean).annotate({ description: "Compress tool output with RTK (server)" }),
+  rtk_instruction: Schema.optional(Schema.Boolean).annotate({ description: "Append the RTK instruction (server)" }),
   cursor: Schema.optional(Cursor),
 })
 export type Info = Schema.Schema.Type<typeof Info>

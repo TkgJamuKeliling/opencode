@@ -145,6 +145,13 @@ export const Patch = Schema.Struct({
       model: Schema.NullOr(ConfigModel.Short).pipe(optional),
     }).pipe(optional),
   }).pipe(optional),
+  // TJK: the settings the TUI writes from /settings and /combo. They belong in the server config, because the
+  // prompt, RTK, and combo plugins run on the server. The TUI patches them here instead of its own cli.json.
+  combo: ConfigCombo.Patch.pipe(Schema.Array, optional),
+  caveman: Schema.Literals(["off", "lite", "full", "ultra", "wenyan-lite", "wenyan", "wenyan-ultra"]).pipe(optional),
+  ponytail: Schema.Literals(["off", "lite", "full", "ultra"]).pipe(optional),
+  rtk_compress: Schema.Boolean.pipe(optional),
+  rtk_instruction: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

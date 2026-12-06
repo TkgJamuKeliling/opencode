@@ -3204,6 +3204,18 @@ export interface ConfigApi<E = never> {
 export type ExperimentalConfigUpdateInput = {
   readonly shell?: string | null | undefined
   readonly agents?: { readonly title?: { readonly model?: string | null | undefined } | undefined } | undefined
+  readonly combo?:
+    | ReadonlyArray<{
+        readonly name: string
+        readonly models: ReadonlyArray<string>
+        readonly rotate?: boolean | undefined
+        readonly sticky?: number | undefined
+      }>
+    | undefined
+  readonly caveman?: "off" | "lite" | "full" | "ultra" | "wenyan-lite" | "wenyan" | "wenyan-ultra" | undefined
+  readonly ponytail?: "off" | "lite" | "full" | "ultra" | undefined
+  readonly rtk_compress?: boolean | undefined
+  readonly rtk_instruction?: boolean | undefined
 }
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (

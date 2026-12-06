@@ -613,9 +613,15 @@ export function configured(options?: Options) {
 export const node = configured()
 
 function applyPatch(text: string, patch: Patch) {
-  const withShell = patch.shell !== undefined ? editConfigJson(text, ["shell"], patch.shell ?? undefined) : text
-  if (patch.agents?.title?.model === undefined) return withShell
-  return applyTitleModelPatch(withShell, patch.agents.title.model)
+  let out = patch.shell !== undefined ? editConfigJson(text, ["shell"], patch.shell ?? undefined) : text
+  // TJK: /settings and /combo patch the server config, so the plugins that read it see the change and reload.
+  if (patch.caveman !== undefined) out = editConfigJson(out, ["caveman"], patch.caveman)
+  if (patch.ponytail !== undefined) out = editConfigJson(out, ["ponytail"], patch.ponytail)
+  if (patch.rtk_compress !== undefined) out = editConfigJson(out, ["rtk_compress"], patch.rtk_compress)
+  if (patch.rtk_instruction !== undefined) out = editConfigJson(out, ["rtk_instruction"], patch.rtk_instruction)
+  if (patch.combo !== undefined) out = editConfigJson(out, ["combo"], patch.combo)
+  if (patch.agents?.title?.model === undefined) return out
+  return applyTitleModelPatch(out, patch.agents.title.model)
 }
 
 function applyTitleModelPatch(text: string, model: string | null) {

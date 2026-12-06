@@ -52,6 +52,34 @@ const decode = Schema.decodeUnknownSync(Info)
 const document = path.join(import.meta.dir, "opencode.json")
 
 describe("config plugin reloads", () => {
+  it.live("patches combos and the prompt/RTK settings into the global config", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const config = yield* Config.Service
+          if (!config.update) return yield* Effect.die("Config update is unavailable")
+          yield* config.update({
+            combo: [{ name: "duo", models: ["fake/one", "fake/two#high"] }],
+            caveman: "lite",
+            ponytail: "ultra",
+            rtk_compress: true,
+            rtk_instruction: false,
+          })
+          // The patch writes the global config, which the next reload decodes. Assert the written document.
+          const text = yield* Effect.promise(() => fs.readFile(path.join(tmp.path, "global", "opencode.jsonc"), "utf8"))
+          const info = decode(JSON.parse(text))
+          expect(info.caveman).toBe("lite")
+          expect(info.ponytail).toBe("ultra")
+          expect(info.rtk_compress).toBe(true)
+          expect(info.rtk_instruction).toBe(false)
+          expect(info.combo).toMatchObject([
+            { name: "duo", models: [{ providerID: "fake", model: "one" }, { providerID: "fake", model: "two", variant: "high" }] },
+          ])
+        }).pipe(Effect.provide(liveConfig(tmp.path, undefined, { global: true }))),
+      ),
+    ),
+  )
+
   for (const input of [
     { root: ".agents", global: false },
     { root: "home/.claude", global: true },
