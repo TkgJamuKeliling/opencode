@@ -125,6 +125,7 @@ import { VcsHgPlugin } from "./vcs/hg.js"
 import { ToolInputRepairPlugin } from "./tool-input-repair.js"
 import { OptimizePlugin } from "./optimize.js"
 import { PromptModesPlugin } from "./prompt-modes.js"
+import { RTKPlugin } from "./rtk.js"
 import { VcsGitPlugin } from "./vcs/git.js"
 import { VerbosityPlugin } from "./verbosity.js"
 import { WarmingPlugin } from "./warming.js"
@@ -225,6 +226,7 @@ const pre = [
   PatchTool.Plugin,
   ...OptimizePlugin.Plugins,
   PromptModesPlugin.Plugin,
+  ...RTKPlugin.Plugins,
   VerbosityPlugin.Plugin,
   IdentityPlugin.Plugin,
   EditTool.Plugin,

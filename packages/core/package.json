@@ -28,6 +28,7 @@
     "typecheck:tsc": "tsc -b tsconfig.json tsconfig.tests.json"
   },
   "exports": {
+    "./rtk": "./src/rtk/index.ts",
     "./*": "./src/*.ts"
   },
   "imports": {

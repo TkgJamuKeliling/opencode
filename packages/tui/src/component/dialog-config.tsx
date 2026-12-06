@@ -397,6 +397,26 @@ export const settings: Setting[] = [
     values: ["off", "lite", "full", "ultra"],
     keywords: ["lazy", "yagni", "minimal", "over-engineering"],
   },
+  {
+    title: "Compress tool output",
+    category: "Tokens",
+    path: ["rtk_compress"],
+    description: "Shrink command output with the RTK filters before the model reads it. Off by default",
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["rtk", "compress", "tokens", "output"],
+  },
+  {
+    title: "RTK instruction",
+    category: "Tokens",
+    path: ["rtk_instruction"],
+    description: "Tell the agent to run shell commands through rtk. Off by default",
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["rtk", "instruction", "shell"],
+  },
 ]
 
 export function settingID(setting: Setting) {

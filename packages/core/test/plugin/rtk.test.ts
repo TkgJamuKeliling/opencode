@@ -1,0 +1,79 @@
+import { SystemPart } from "@opencode/ai/effect"
+import { Agent } from "@opencode/core/agent"
+import { Config } from "@opencode/core/config"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { RTKPlugin } from "@opencode/core/plugin/rtk"
+import { Provider } from "@opencode/core/provider"
+import { compressToolOutput, isReadTool } from "@opencode/core/rtk"
+import { Session } from "@opencode/core/session"
+import type { SessionHooks } from "@opencode/plugin/effect/session"
+import { Document, Info } from "@opencode/schema/config"
+import { Model } from "@opencode/schema/model"
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { testEffect } from "../lib/effect"
+import { makePluginTestLayer } from "./fixture"
+
+const status = [
+  "On branch main",
+  "",
+  "Changes not staged for commit:",
+  '  (use "git add <file>..." to update what will be committed)',
+  "",
+  ...Array.from({ length: 20 }, (_, i) => `\tmodified:   src/file-${i}.ts`),
+  "",
+  "Untracked files:",
+  '  (use "git add <file>..." to include in what will be committed)',
+  ...Array.from({ length: 20 }, (_, i) => `\tnew-${i}.ts`),
+  "",
+  "nothing added to commit but untracked files present",
+].join("\n")
+
+test("compresses a shell result and leaves a read or a tiny blob alone", () => {
+  expect(isReadTool("read")).toBe(true)
+  expect(isReadTool("shell")).toBe(false)
+  const compressed = compressToolOutput(status, "shell")
+  expect(compressed.length).toBeLessThan(status.length)
+  expect(compressed).toContain("Modified: 20 files")
+  expect(compressed).toContain("Untracked: 20 files")
+  // A read result is never rewritten: the model may quote its bytes back in a later edit.
+  expect(compressToolOutput(status, "read")).toBe(status)
+  // Below the size floor nothing is touched.
+  expect(compressToolOutput("short", "shell")).toBe("short")
+})
+
+const context = (): SessionHooks["context"] => ({
+  sessionID: Session.ID.make("ses_rtk"),
+  agent: Agent.ID.make("build"),
+  model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("test-model") }),
+  system: [SystemPart.make("Base prompt")],
+  messages: [],
+  tools: {},
+  options: {},
+})
+
+const layer = (info: ConstructorParameters<typeof Info>[0]) =>
+  makePluginTestLayer(undefined, undefined, [
+    Config.node.replace(Config.testLayer([new Document({ type: "document", info: new Info(info) })])),
+  ])
+
+const runInstruction = () =>
+  Effect.gen(function* () {
+    const hooks = yield* PluginHooks.Service
+    const plugins = yield* Plugin.Service
+    const pluginHost = yield* PluginHost.make(plugins, "test")
+    for (const plugin of RTKPlugin.Plugins) yield* plugin.effect(pluginHost)
+    const event = context()
+    yield* hooks.trigger("session", "context", event)
+    return event.system.map((part) => part.text).join("\n")
+  })
+
+testEffect(layer({ rtk_instruction: false })).effect("leaves the prompt alone when the instruction is off", () =>
+  runInstruction().pipe(Effect.map((text) => expect(text).toBe("Base prompt"))),
+)
+
+testEffect(layer({ rtk_instruction: true })).effect("appends the RTK instruction when on", () =>
+  runInstruction().pipe(Effect.map((text) => expect(text).toContain("Run shell commands through rtk"))),
+)
