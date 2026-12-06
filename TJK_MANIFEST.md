@@ -430,32 +430,25 @@ mengusir service lawan, dan TUI TJK lalu tersambung ke server tanpa agent TJK
 
 ### TJK-27 — `packages/core/src/tjk.ts`, `packages/core/src/plugin/agent.ts`, `packages/cli/script/build.ts`
 
-Saklar penjaga sekarang ditentukan saat build, bukan ditulis tangan:
+Guard mati di **semua** kanal - tak ada lagi flag build maupun `OPENCODE_TJK_GUARD`:
 
 ```ts
-declare const OPENCODE_TJK_GUARD: boolean
-export const guardEnabled = typeof OPENCODE_TJK_GUARD === "boolean" ? OPENCODE_TJK_GUARD : false
+export const guardEnabled: boolean = false
 ```
 
-```ts
-OPENCODE_TJK_GUARD: process.env["TJK_GUARD"] === "on" ? "true" : "false",
-```
-
-Dua hasil build:
+Dua hasil build, dua kanal, keduanya unguarded:
 
 | | `TJK` | `opencode-hop` |
 |---|---|---|
-| `TJK_GUARD` | tidak diset | `on` |
 | kanal | `tjk` | `hop` |
 | service | `service-tjk.json` :58787 | `service-hop.json` :20672 |
 | database | `opencode-tjk.db` | `opencode-hop.db` |
-| penjaga | mati (TJK-01…TJK-25 nonaktif) | stok (semua situs aktif) |
-| agen `TJK` + `PROMPT_TJK` | ada, jadi default | **tidak didaftarkan**, default tetap `Build` |
+| penjaga | mati (TJK-01…TJK-25 nonaktif) | mati (sama) |
+| agen `TJK` + `PROMPT_TJK` | ada, jadi default | ada, jadi default |
 
 `editor.update("TJK")` dan `editor.default("TJK")` dibungkus `if (!TJK.guardEnabled)`, jadi
-`opencode-hop` adalah opencode stok + rotasi IP + blokir update, tanpa prompt TJK.
-Keduanya tetap berbagi `~/.config/opencode` (config, plugin, model) dan folder WARP
-(`tjk-warp/`), supaya exit yang sudah hangus tidak dipakai dua binary.
+keduanya mendaftarkan agen TJK. Keduanya berbagi `~/.config/opencode` (config, plugin, model);
+state registrar kini per build (`registrarHome`), jadi farm tiap binary berjalan sendiri.
 
 ### TJK-28 — `packages/util/src/effect/app-node-platform.ts`, `packages/core/src/tjk-lane.ts`, `packages/core/src/model-retry.ts`
 

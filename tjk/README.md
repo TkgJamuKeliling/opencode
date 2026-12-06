@@ -43,17 +43,17 @@ Saklar penjaga dan daftar lengkap situs yang digerbangi ada di `TJK_MANIFEST.md`
 
 ## Build
 
-Dua binary, dua `TJK_GUARD`, dua kanal:
+Dua binary, dua kanal, **dua-duanya unguarded** (tak ada lagi `TJK_GUARD`):
 
 ```bash
 bun install
 cd packages/cli
-# TJK: guard mati, agen TJK jadi default  -> service-tjk.json, port 58787, opencode-tjk.db
-OPENCODE_VERSION=2.4.3 OPENCODE_CHANNEL=tjk \
+# TJK: agen TJK jadi default  -> service-tjk.json, port 58787, opencode-tjk.db
+OPENCODE_VERSION=2.4.5 OPENCODE_CHANNEL=tjk \
   bun run script/build.ts --single --skip-web-ui --skip-install
 
-# opencode-hop: guard stok, tanpa agen TJK  -> service-hop.json, port 20672
-OPENCODE_VERSION=2.4.3 OPENCODE_CHANNEL=hop TJK_GUARD=on \
+# opencode-hop: kanal sendiri, agen TJK juga -> service-hop.json, port 20672
+OPENCODE_VERSION=2.4.5 OPENCODE_CHANNEL=hop \
   bun run script/build.ts --single --skip-web-ui --skip-install
 ```
 
@@ -68,9 +68,9 @@ rm -f ~/TJK/opencode-hop/opencode-hop               && cp dist/cli-darwin-arm64/
 `rm` dulu, jangan `cp -f`: menimpa berkas yang sedang dipegang proses hidup membuat macOS
 mematikan binary baru dengan `rc=137`.
 
-`TJK_GUARD` cuma dibaca saat build (`packages/cli/script/build.ts` → define
-`OPENCODE_TJK_GUARD` → `packages/core/src/tjk.ts`). Tidak ada env runtime yang bisa
-menggesernya; ganti binary berarti ganti build, lalu `service restart` sekali.
+Guard mati di semua kanal: `packages/core/src/tjk.ts` menetapkan `guardEnabled = false`
+tetap, tanpa flag build. Agen TJK selalu terdaftar; ganti binary berarti ganti build, lalu
+`service restart` sekali.
 
 `OPENCODE_VERSION` wajib diisi. Tanpa itu kanal preview menghasilkan versi
 `0.0.0-tjk-<timestamp>`, dan Console OpenCode menolak klien di bawah 1.18.0 dengan
