@@ -12,10 +12,11 @@ import { TJKWarp } from "./tjk-warp.js"
 
 declare const OPENCODE_CHANNEL: string
 
-// TJK: the credential pool is per channel. `tjk` keeps its historical path; every other channel
-// (hop, local, dev, ...) gets its own file, so a test build never spends or truncates another
-// channel's keys.
+// TJK: the dev/test channels (`local`, `dev`) get their own credential pool so they never spend or
+// truncate a real install's keys. Every shipping channel (`tjk`, `hop`, ...) shares the one
+// `tjk-pool.txt`, so a second binary built from this fork uses the same farmed accounts.
 const CHANNEL = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "tjk"
+const ISOLATED = CHANNEL === "local" || CHANNEL === "dev"
 
 // TJK: the free tier's refusal has two independent causes, and the CLI can only fix both together,
 // see TJK_MANIFEST.md#TJK-28.
@@ -75,7 +76,7 @@ let emptyPoolWarned = false
 //   cf  <accountId> <token>   Cloudflare Workers  (`cfut_...`)
 const poolPath = () =>
   process.env.OPENCODE_TJK_POOL ??
-  `${process.env.HOME ?? ""}/.config/opencode/${CHANNEL === "tjk" ? "tjk-pool" : `tjk-${CHANNEL}-pool`}.txt`
+  `${process.env.HOME ?? ""}/.config/opencode/${ISOLATED ? `tjk-${CHANNEL}-pool` : "tjk-pool"}.txt`
 type Credentials = {
   tokenharbor: string[]
   bazaarlink: string[]

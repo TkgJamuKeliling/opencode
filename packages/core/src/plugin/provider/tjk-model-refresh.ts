@@ -5,15 +5,16 @@ import { join } from "node:path"
 
 declare const OPENCODE_CHANNEL: string
 
-// TJK: the pool these model lists come from is per channel, matching the lane and the farm. `tjk` keeps
-// its historical path; every other channel (hop, local, dev, ...) gets its own file, so a test build
-// never reads another channel keys.
+// TJK: these model lists come from the same pool the lane and the farm use. The dev/test channels
+// (`local`, `dev`) get their own file so a test build never reads a real install's keys; every
+// shipping channel (`tjk`, `hop`, ...) shares the one `tjk-pool.txt`.
 const CHANNEL = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "tjk"
+const ISOLATED = CHANNEL === "local" || CHANNEL === "dev"
 
 /** The credential pool the lane rotates over and these plugins publish models from. */
 export const poolFile = () =>
   process.env.OPENCODE_TJK_POOL ??
-  join(homedir(), ".config", "opencode", CHANNEL === "tjk" ? "tjk-pool.txt" : `tjk-${CHANNEL}-pool.txt`)
+  join(homedir(), ".config", "opencode", ISOLATED ? `tjk-${CHANNEL}-pool.txt` : "tjk-pool.txt")
 
 const DEFAULT_REFRESH_MS = 600_000
 const MIN_REFRESH_MS = 5_000

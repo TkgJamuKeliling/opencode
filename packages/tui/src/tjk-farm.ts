@@ -18,10 +18,12 @@ import { dirname, join } from "node:path"
 
 declare const OPENCODE_CHANNEL: string
 
-// TJK: pool and farm output are per channel, matching the lane. `tjk` keeps `tjk-pool.txt` and
-// `harvest/`; every other channel (hop, local, dev, ...) gets `tjk-<channel>-pool.txt` and
-// `tjk-<channel>-harvest/`, so a test build never spends, truncates, or mixes another channel's keys.
+// TJK: pool and farm output are shared by every shipping channel, matching the lane. `tjk-pool.txt`
+// and `harvest/` are the one set; only the dev/test channels (`local`, `dev`) get
+// `tjk-<channel>-pool.txt` and `tjk-<channel>-harvest/`, so a test build never spends, truncates, or
+// mixes a real install's keys.
 const CHANNEL = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "tjk"
+const ISOLATED = CHANNEL === "local" || CHANNEL === "dev"
 
 export type FarmState = {
   ready: boolean
@@ -100,7 +102,7 @@ export const PROVIDERS: Provider[] = [
 
 export const poolFile = () =>
   process.env.OPENCODE_TJK_POOL ??
-  join(homedir(), ".config", "opencode", CHANNEL === "tjk" ? "tjk-pool.txt" : `tjk-${CHANNEL}-pool.txt`)
+  join(homedir(), ".config", "opencode", ISOLATED ? `tjk-${CHANNEL}-pool.txt` : "tjk-pool.txt")
 
 const poolLines = () => {
   try {
@@ -209,7 +211,7 @@ const downloadLauncher = async (target: string) => {
 }
 export const harvestOutDir = () =>
   process.env.TJK_FARM_OUT ??
-  join(homedir(), ".config", "opencode", CHANNEL === "tjk" ? "harvest" : `tjk-${CHANNEL}-harvest`)
+  join(homedir(), ".config", "opencode", ISOLATED ? `tjk-${CHANNEL}-harvest` : "harvest")
 
 // Which providers to run: `TJK_FARM_PROVIDERS=tokenharbor` farms one, unset farms all.
 const selected = (input: string | undefined) => {

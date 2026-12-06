@@ -7,6 +7,7 @@ import { poolFile } from "./tjk-model-refresh.js"
 declare const OPENCODE_CHANNEL: string
 
 const CHANNEL = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "tjk"
+const ISOLATED = CHANNEL === "local" || CHANNEL === "dev"
 
 // TJK: the registrar's own dump of the accounts it created, per channel. It carries the same tokens as
 // the pool in the form `email|cfut_...|accountId`, so a dead account has to leave both files or the
@@ -14,7 +15,7 @@ const CHANNEL = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "tjk"
 export const harvestFile = () =>
   join(
     process.env.TJK_FARM_OUT ??
-      join(homedir(), ".config", "opencode", CHANNEL === "tjk" ? "harvest" : `tjk-${CHANNEL}-harvest`),
+      join(homedir(), ".config", "opencode", ISOLATED ? `tjk-${CHANNEL}-harvest` : "harvest"),
     "API-Keys-CloudFlare.txt",
   )
 
