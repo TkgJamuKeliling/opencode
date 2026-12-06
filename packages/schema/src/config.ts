@@ -92,6 +92,14 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   compaction: ConfigCompaction.Info.pipe(optional).annotate({
     description: "Conversation compaction behavior",
   }),
+  caveman: Schema.Literals(["off", "lite", "full", "ultra", "wenyan-lite", "wenyan", "wenyan-ultra"])
+    .pipe(optional)
+    .annotate({
+      description: "Append the Caveman prompt at this level: telegraphic output, filler stripped. Off unless set.",
+    }),
+  ponytail: Schema.Literals(["off", "lite", "full", "ultra"]).pipe(optional).annotate({
+    description: "Append the Ponytail lazy-senior-dev prompt at this level: the smallest change that fully solves the task. Off unless set.",
+  }),
   skills: Schema.String.pipe(Schema.Array, optional).annotate({
     description: "Additional paths or URLs to discover skills from",
   }),

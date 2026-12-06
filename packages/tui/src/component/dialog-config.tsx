@@ -379,6 +379,24 @@ export const settings: Setting[] = [
     labels: ["off", "on"],
     keywords: ["debug bar", "developer tools"],
   },
+  {
+    title: "Caveman",
+    category: "Prompt",
+    path: ["caveman"],
+    description: "Reply style: terse output, filler stripped. Off by default",
+    default: "off",
+    values: ["off", "lite", "full", "ultra", "wenyan-lite", "wenyan", "wenyan-ultra"],
+    keywords: ["terse", "brief", "compress", "short"],
+  },
+  {
+    title: "Ponytail",
+    category: "Prompt",
+    path: ["ponytail"],
+    description: "Code style: the smallest change that fully solves the task. Off by default",
+    default: "off",
+    values: ["off", "lite", "full", "ultra"],
+    keywords: ["lazy", "yagni", "minimal", "over-engineering"],
+  },
 ]
 
 export function settingID(setting: Setting) {
