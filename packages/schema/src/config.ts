@@ -6,6 +6,7 @@ import { Permission } from "./permission.js"
 import { AbsolutePath, optional } from "./schema.js"
 import { ConfigAgent } from "./config/agent.js"
 import { ConfigMedia } from "./config/media.js"
+import { ConfigCombo } from "./config/combo.js"
 import { ConfigCompaction } from "./config/compaction.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
@@ -64,6 +65,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   policies: ConfigPolicy.Info.pipe(Schema.Array, optional).annotate({
     description: "Ordered policies controlling access to providers, tools, and integrations",
+  }),
+  combo: ConfigCombo.Info.pipe(Schema.Array, optional).annotate({
+    description: "Named model combos: call one by name and its members are tried in order, rotating when asked.",
   }),
   agents: Schema.Record(Schema.String, ConfigAgent.Info).pipe(optional).annotate({
     description: "Named built-in agent overrides and custom agent definitions",
