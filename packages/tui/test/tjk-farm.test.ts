@@ -47,6 +47,30 @@ fs.appendFileSync(path.join(out, provider === "cloudflare" ? "API-Keys-CloudFlar
   return file
 }
 
+// Behaves like the registrar on a throttled mailbox: the first STUB_SKIP runs add nothing, a later one
+// lands a key. A provider that is rested and retried - rather than abandoned - still reaches the goal.
+const flaky = (dir: string, skip: number) => {
+  const file = join(dir, "flaky.js")
+  process.env.STUB_SKIP = String(skip)
+  writeFileSync(
+    file,
+    [
+      'const fs = require("fs"), path = require("path")',
+      'const provider = process.argv.includes("cloudflare") ? "cloudflare" : "tokenharbor"',
+      'const runs = path.join(process.env.STUB_DIR, "runs-" + provider)',
+      'const n = Number(fs.existsSync(runs) ? fs.readFileSync(runs, "utf8") : "0") + 1',
+      "fs.writeFileSync(runs, String(n))",
+      'if (n <= Number(process.env.STUB_SKIP || "0")) process.exit(0)',
+      "const NL = String.fromCharCode(10)",
+      'const target = provider === "cloudflare" ? "API-Keys-CloudFlare.txt" : "API-Keys-TokenHarbor.txt"',
+      'const line = provider === "cloudflare" ? "a@b.com|cfut_TOKEN|" + "a".repeat(32) : "a@b.com|thk_live_KEY"',
+      "fs.appendFileSync(path.join(process.env.OUT, target), line + NL)",
+      "",
+    ].join("\n"),
+  )
+  return file
+}
+
 test("opens on the lane default whenever a tokenharbor account exists", () => {
   // A farmed TokenHarbor account answers the first turn, so its model stands - even against a model the
   // machine configures (a 9router entry, say).
@@ -146,6 +170,18 @@ test("makes accounts one at a time until the goal, per provider", async () => {
   expect(poolTotal()).toBe(6)
   expect(readFileSync(join(dir, "tokenharbor"), "utf8")).toBe("3")
   expect(readFileSync(join(dir, "cloudflare"), "utf8")).toBe("3")
+})
+
+test("rests and retries a throttled provider instead of giving up", async () => {
+  const dir = scratch()
+  process.env.TJK_FARM_SCRIPT = flaky(dir, 2)
+
+  // The first two runs add nothing, so they cross maxFails: the farm rests the provider and tries again,
+  // rather than stopping for good. The third run lands a key, so it reaches the goal.
+  const deadline = Date.now() + 8000
+  await farm({ min: 1, goal: 1, delayMs: 10, maxFails: 1, retryDelayMs: 5, providers: ["tokenharbor"], stopped: () => Date.now() > deadline })
+
+  expect(countKeys("thk")).toBe(1)
 })
 
 test("asks Cloudflare for a mailbox domain it accepts, and TokenHarbor for any", async () => {

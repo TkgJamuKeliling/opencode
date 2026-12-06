@@ -51,6 +51,13 @@ export type FarmOptions = {
   downloadLauncher?: (target: string) => Promise<boolean>
   /** How long the supervisor waits between pool syncs, in milliseconds. */
   delayMs?: number
+  /**
+   * How long a provider rests after `maxFails` runs in a row that add nothing, before it is tried again,
+   * in milliseconds. It is a rest, not a stop: the provider gets a fresh budget each time, so a machine
+   * left running keeps working toward the goal instead of abandoning a provider that is only waiting out
+   * a mailbox service that is throttled.
+   */
+  retryDelayMs?: number
   /** Runs of one provider that produce no account before it is left alone, in a row. */
   maxFails?: number
   /** Which providers to farm; defaults to every one of them. */
@@ -414,8 +421,11 @@ export const farm = async (options: FarmOptions = {}) => {
   const goal = options.goal ?? farmGoal()
   const stopped = options.stopped ?? (() => false)
   const maxFails = options.maxFails ?? 3
+  const retryDelayMs = options.retryDelayMs ?? 120_000
   const providers = selected(options.providers?.join(","))
   const fails = new Map<string, number>()
+  // A provider's retry-after time while it rests; empty between rests.
+  const quiet = new Map<string, number>()
   // Pool count when a provider was last started: a fresh run that does not beat it produced nothing.
   const startedAt = new Map<string, number>()
   let current: FarmState = { ready: false, count: 0, goal, done: false }
@@ -469,14 +479,14 @@ export const farm = async (options: FarmOptions = {}) => {
   const out = harvestOutDir()
   mkdirSync(out, { recursive: true })
 
-  const givenUp = (provider: Provider) => (fails.get(provider.id) ?? 0) >= maxFails
+  const cooling = (provider: Provider) => (quiet.get(provider.id) ?? 0) > Date.now()
   const ensure = (provider: Provider) => {
     const pid = runningPid(provider)
     if (pid !== undefined && stalled(pid)) {
       killTree(pid)
       rmSync(pidFile(provider), { force: true })
     }
-    if (runningPid(provider) || givenUp(provider)) return
+    if (runningPid(provider) || cooling(provider)) return
     // The backend the chat opens on is farmed first and alone: both draw from one mailbox service whose
     // quota is per address, so a second farmer started now would only make the first one's wait longer.
     if (!current.ready && provider.id !== READY_PROVIDER) return
@@ -495,23 +505,21 @@ export const farm = async (options: FarmOptions = {}) => {
       // A run that has gone without adding an account since it started counts against its provider.
       const started = startedAt.get(provider.id)
       if (!runningPid(provider) && started !== undefined && countKeys(provider.kind) <= started) {
-        const next = (fails.get(provider.id) ?? 0) + 1
-        fails.set(provider.id, next)
         startedAt.delete(provider.id)
+        const next = (fails.get(provider.id) ?? 0) + 1
+        if (next >= maxFails) {
+          // Empty runs in a row: rest this provider, then hand it a fresh budget. It is never given up, so
+          // a machine left running keeps going for the goal even while the mailbox service throttles it.
+          quiet.set(provider.id, Date.now() + retryDelayMs)
+          fails.set(provider.id, 0)
+        } else {
+          fails.set(provider.id, next)
+        }
       }
       ensure(provider)
     }
     if (providers.every((provider) => countKeys(provider.kind) >= goal)) {
       emit({ done: true })
-      return
-    }
-    if (providers.every((provider) => countKeys(provider.kind) >= goal || givenUp(provider))) {
-      const short = providers.filter((provider) => countKeys(provider.kind) < goal)
-      emit({
-        error: `farm berhenti: ${short.map((provider) => provider.id).join(", ")} gagal berulang`,
-        blocked: readyKeys() < min,
-        done: true,
-      })
       return
     }
     await sleep(options.delayMs ?? 3000)
