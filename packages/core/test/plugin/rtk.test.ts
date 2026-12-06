@@ -5,6 +5,9 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { RTKPlugin } from "@opencode/core/plugin/rtk"
+import { SessionMessage } from "@opencode/core/session/message"
+import { Tool } from "@opencode/core/tool"
+import { normalizeContent } from "@opencode/core/tool/runtime"
 import { Provider } from "@opencode/core/provider"
 import { compressToolOutput, isReadTool } from "@opencode/core/rtk"
 import { Session } from "@opencode/core/session"
@@ -76,4 +79,35 @@ testEffect(layer({ rtk_instruction: false })).effect("leaves the prompt alone wh
 
 testEffect(layer({ rtk_instruction: true })).effect("appends the RTK instruction when on", () =>
   runInstruction().pipe(Effect.map((text) => expect(text).toContain("Run shell commands through rtk"))),
+)
+
+const runCompress = (text: string) =>
+  Effect.gen(function* () {
+    const hooks = yield* PluginHooks.Service
+    const plugins = yield* Plugin.Service
+    const pluginHost = yield* PluginHost.make(plugins, "test")
+    for (const plugin of RTKPlugin.Plugins) yield* plugin.effect(pluginHost)
+    const event: PluginHooks.Domains["tool"]["execute.after"] = {
+      tool: "shell",
+      codemode: false,
+      sessionID: Session.ID.make("ses_rtk"),
+      agent: Agent.ID.make("build"),
+      messageID: SessionMessage.ID.create(),
+      id: Tool.CallID.make("call_rtk"),
+      input: { command: "git status" },
+      status: "completed",
+      result: { content: [{ type: "text", text }] },
+    }
+    yield* hooks.trigger("tool", "execute.after", event)
+    return normalizeContent(event.result.content, event.result.output)
+      .map((part) => (part.type === "text" ? part.text : ""))
+      .join("")
+  })
+
+testEffect(layer({ rtk_compress: true })).effect("compresses a completed tool result when on", () =>
+  runCompress(status).pipe(Effect.map((text) => expect(text).toContain("Modified: 20 files"))),
+)
+
+testEffect(layer({ rtk_compress: false })).effect("leaves the tool result alone when off", () =>
+  runCompress(status).pipe(Effect.map((text) => expect(text).toBe(status))),
 )
