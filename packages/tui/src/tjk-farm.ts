@@ -342,13 +342,21 @@ export const findBrowser = () => {
   return undefined
 }
 
+// The farm spawns each registrar detached and never waits on it, so a child that has exited sits as a
+// zombie until this process is gone - and `process.kill(pid, 0)` still succeeds for a zombie. A pid file
+// left on one would then read as a live farmer forever and hold its provider back, so a zombie counts as
+// gone. `ps` is the only way to tell the two apart on this platform.
 const alive = (pid: number) => {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
-    return true
   } catch {
     return false
+  }
+  try {
+    return !Bun.spawnSync(["ps", "-o", "state=", "-p", String(pid)]).stdout.toString().trim().startsWith("Z")
+  } catch {
+    return true
   }
 }
 
