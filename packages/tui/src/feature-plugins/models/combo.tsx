@@ -92,25 +92,31 @@ export default Plugin.define({
                   }
 
                   // The combo provider and the runner read the server config, so save the combo there.
-                  const location = context.location
-                  const entries = await context.client.config.get({ location })
-                  const existing = entries.flatMap((entry) =>
-                    entry.type === "document" && Array.isArray(entry.info.combo)
-                      ? (entry.info.combo as ReadonlyArray<Combo>).map((combo) => ({
-                          name: combo.name,
-                          models: combo.models.map(shortModel),
-                          rotate: combo.rotate,
-                          sticky: combo.sticky,
-                        }))
-                      : [],
-                  )
-                  await context.client.experimental.config.update({
-                    combo: [
-                      ...existing.filter((combo) => combo.name !== name),
-                      { name, models: picked, rotate: rotate === true, sticky },
-                    ],
-                  })
-                  toast.show({ message: `Combo ${name} saved`, variant: "success" })
+                  try {
+                    const entries = await context.client.config.get({ location: context.location })
+                    const existing = entries.flatMap((entry) =>
+                      entry.type === "document" && Array.isArray(entry.info.combo)
+                        ? (entry.info.combo as ReadonlyArray<Combo>).map((combo) => ({
+                            name: combo.name,
+                            models: combo.models.map(shortModel),
+                            rotate: combo.rotate,
+                            sticky: combo.sticky,
+                          }))
+                        : [],
+                    )
+                    await context.client.experimental.config.update({
+                      combo: [
+                        ...existing.filter((combo) => combo.name !== name),
+                        { name, models: picked, rotate: rotate === true, sticky },
+                      ],
+                    })
+                    toast.show({ message: `Combo ${name} saved`, variant: "success" })
+                  } catch (error) {
+                    toast.show({
+                      message: `Could not save combo: ${error instanceof Error ? error.message : String(error)}`,
+                      variant: "error",
+                    })
+                  }
                 } finally {
                   setCreating(false)
                 }

@@ -57,6 +57,28 @@ function withoutEmptyCompatibilityContainers(input: Record<string, unknown>) {
 }
 
 describe("ConfigNormalize", () => {
+  test("keeps combos and the prompt/RTK settings", () => {
+    const info = decoded({
+      combo: [{ name: "duo", models: ["fake/one", "fake/two#high"], rotate: false, sticky: 2 }],
+      caveman: "ultra",
+      ponytail: "lite",
+      rtk_compress: true,
+      rtk_instruction: false,
+    })
+    expect(info.combo).toMatchObject([
+      {
+        name: "duo",
+        models: [{ providerID: "fake", model: "one" }, { providerID: "fake", model: "two", variant: "high" }],
+        rotate: false,
+        sticky: 2,
+      },
+    ])
+    expect(info.caveman).toBe("ultra")
+    expect(info.ponytail).toBe("lite")
+    expect(info.rtk_compress).toBe(true)
+    expect(info.rtk_instruction).toBe(false)
+  })
+
   test("accepts tool.use without losing statement order", () => {
     const policies = [
       { action: "tool.use", effect: "deny", resource: "shell:*" },

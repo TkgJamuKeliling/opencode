@@ -236,6 +236,13 @@ export function normalize(input: unknown): Result {
     websearch: Info.fields.websearch,
     worktree: Info.fields.worktree,
     warming: Info.fields.warming,
+    // TJK: /combo and the /settings prompt/RTK toggles. Without these the normalizer drops them and the
+    // combo provider and prompt/RTK plugins never see the values.
+    combo: Info.fields.combo,
+    caveman: Info.fields.caveman,
+    ponytail: Info.fields.ponytail,
+    rtk_compress: Info.fields.rtk_compress,
+    rtk_instruction: Info.fields.rtk_instruction,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {
     if (!own(input, key)) return
