@@ -185,7 +185,16 @@ export const staleModelReplacement = (
 // (`run.sh`: a shell head, a marker, then the obfuscated `run_headless.js` as base64). The farm runs
 // the launcher, so the script is extracted and Playwright fetched on first use and nothing is asked of
 // the user; a hand-installed `run_headless.js` still works.
+// The launcher and the registrar script live in one shared home, so a second build on this machine reuses
+// the installed program instead of fetching it again.
 export const harvestHome = () => process.env.TH_HOME ?? join(homedir(), ".opencode-registrar")
+// The registrar's own state - its per-provider lock and its WARP device - is per build, not shared. Two
+// builds reading one lock stand each other down ("another run of this provider is already working"), so
+// this fork keeps a home of its own and the codex-tjk build keeps its own, and each farms on its own. Every
+// shipping channel here shares one home (hop shares the same pool and harvest as tjk); only the dev/test
+// channels get their own.
+export const registrarHome = () =>
+  process.env.TJK_FARM_HOME ?? join(harvestHome(), ISOLATED ? `tjk-${CHANNEL}` : "tjk")
 export const harvestScriptPath = () => process.env.TJK_FARM_SCRIPT ?? join(harvestHome(), "run_headless.js")
 export const launcherPath = () => process.env.TJK_FARM_LAUNCHER ?? join(harvestHome(), "run.sh")
 
@@ -347,17 +356,13 @@ const alive = (pid: number) => {
 // duplicate farmer on a provider that is already being farmed.
 const pidFile = (provider: Provider) => join(harvestOutDir(), `farm-${provider.id}.pid`)
 // The registrar also takes a lock in its own home, so no two runs of one provider share a mailbox
-// limit wherever they were started from. Reading it here means a farmer this folder never
-// recorded - one left behind by an uninstall, or one this channel started - still counts as
-// 'already farming', so this launch neither starts a duplicate nor blames itself for the accounts
-// the duplicate was making elsewhere.
-//
-// The lock lives in the shared registrar home (`harvestHome`), but it records the harvest dir its run
-// writes to. A lock another build holds - codex-tjk writing to `~/.config/codex/harvest`, say - is a
-// different farm, not this one: counting it as 'already farming' lets whichever build started first
-// starve the other of every account, since both binaries share one registrar home. So a lock is only
-// ours when it names this build's own harvest dir, and one that names another dir is walked past.
-const lockFile = (provider: Provider) => join(harvestHome(), `farm-${provider.id}.lock`)
+// limit wherever they were started from. That home is per build (`registrarHome`), so this fork's lock and
+// the codex-tjk build's never collide. Reading ours here means a farmer this folder never recorded - one
+// left behind by an uninstall, or one this channel started - still counts as 'already farming', so this
+// launch neither starts a duplicate nor blames itself for the accounts the duplicate was making elsewhere.
+// A lock that names another harvest folder is walked past even so, in case a stale one from a shared-home
+// install is still around.
+const lockFile = (provider: Provider) => join(registrarHome(), `farm-${provider.id}.lock`)
 const lockHolder = (provider: Provider) => {
   try {
     const held = JSON.parse(tryRead(lockFile(provider)) ?? "") as { pid?: unknown; out?: unknown }
@@ -405,7 +410,7 @@ const killTree = (pid: number) => {
 const spawnProvider = (command: string, args: string[], out: string, provider: Provider) => {
   const child = spawn(command, args, {
     cwd: out,
-    env: { ...process.env, OUT: out, TH_HOME: harvestHome(), NO_COLOR: "1", ...provider.env },
+    env: { ...process.env, OUT: out, TH_HOME: registrarHome(), NO_COLOR: "1", ...provider.env },
     // A pipe would break the moment this TUI exits: the child's next write would kill it with SIGPIPE.
     stdio: "ignore",
     detached: true,
@@ -478,6 +483,8 @@ export const farm = async (options: FarmOptions = {}) => {
 
   const out = harvestOutDir()
   mkdirSync(out, { recursive: true })
+  // The registrar writes its lock and WARP state under its own home, which it also creates on first use.
+  mkdirSync(registrarHome(), { recursive: true })
 
   const cooling = (provider: Provider) => (quiet.get(provider.id) ?? 0) > Date.now()
   const ensure = (provider: Provider) => {

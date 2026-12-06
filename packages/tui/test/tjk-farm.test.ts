@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { countKeys, farm, launcherPath, poolTotal, replacementModel, shouldPickDefaultModel, staleModelReplacement, syncPool, type FarmState } from "../src/tjk-farm"
+import { countKeys, farm, launcherPath, poolTotal, registrarHome, replacementModel, shouldPickDefaultModel, staleModelReplacement, syncPool, type FarmState } from "../src/tjk-farm"
 
 // The farm drives the registrar as a detached child and folds its credential files into the pool. The
 // tests point it at a stub that writes the same API-Keys-<Provider>.txt lines the real one does, so the
@@ -136,8 +136,9 @@ test("ignores a registrar lock another build holds for a different harvest folde
   // The shared registrar home holds one lock per provider, but the lock names the harvest folder its run
   // writes to. Another build (codex-tjk) holding it for its own folder is a different farm: reading it as
   // 'already farming' would leave this build farming nothing. Only a lock that names THIS folder counts.
+  mkdirSync(registrarHome(), { recursive: true })
   writeFileSync(
-    join(dir, "farm-tokenharbor.lock"),
+    join(registrarHome(), "farm-tokenharbor.lock"),
     JSON.stringify({ pid: process.pid, out: join(dir, "another-harvest") }),
   )
 
@@ -150,7 +151,8 @@ test("ignores a registrar lock another build holds for a different harvest folde
 test("reads a lock naming this harvest folder as this build already farming", async () => {
   const dir = scratch()
   process.env.TJK_FARM_SCRIPT = stub(dir)
-  writeFileSync(join(dir, "farm-tokenharbor.lock"), JSON.stringify({ pid: process.pid, out: dir }))
+  mkdirSync(registrarHome(), { recursive: true })
+  writeFileSync(join(registrarHome(), "farm-tokenharbor.lock"), JSON.stringify({ pid: process.pid, out: dir }))
 
   const states: FarmState[] = []
   await farm({ min: 1, goal: 1, delayMs: 5, onState: (state) => states.push(state), stopped: () => states.length > 2 })
