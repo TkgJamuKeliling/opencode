@@ -609,6 +609,13 @@ mencetak **`ok`**, rc=0, ~10 detik, **0 retry, 0×429**, dengan konten inference
 Catatan lama (kode `PROXY_FALLBACK_LIMIT = 8`, "egress dulu baru kunci", `tjk-proxy-refresh.mjs`) sudah
 digantikan di atas.
 
+**Rotasi TokenHarbor (2026-12-06).** `tjk-lane.ts` menggilir kunci TokenHarbor **round-robin, satu kunci
+per request**, dengan rem cooldown per-kunci (`THK_COOLDOWN_MS = 45 s`): kunci yang baru ditolak masuk
+cooldown dan dilewati sampai cooldown habis, sehingga walk tidak pernah membakar ulang kunci yang sudah
+ditolak. Ini meniru cara 9router stabil: pool akun besar digilir, tiap akun punya rem sendiri. Pesan
+"many free accounts are sharing this network address" tetap dibaca sebagai limit **kunci** (bukan
+jaringan), jadi tidak pernah memicu hop WARP.
+
 ---
 
 ### TJK-29 — `packages/core/src/codemode/fetch.ts`
