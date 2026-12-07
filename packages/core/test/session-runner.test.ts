@@ -796,6 +796,17 @@ const rateLimited = (retryAfterMs?: number) =>
     reason: new RateLimitError({ message: "Rate limited", retryAfterMs }),
   })
 
+// A network-scoped refusal: the body names a window for the network the request already left, so the
+// retry policy must ignore the provider's retry-after and hop instead of waiting it out.
+const networkRefused = (retryAfterMs?: number) =>
+  new AIError({
+    reason: new RateLimitError({
+      message: "Rate limited",
+      body: JSON.stringify({ error: { code: "rate_limit_exceeded", message: "rate limit exceeded, try again in 1 hour" } }),
+      retryAfterMs,
+    }),
+  })
+
 const setupOverflowRecovery = Effect.fnUntraced(function* (s: Scenario) {
   yield* s.llm.push(TestLLM.text("Earlier answer", "text-earlier"))
   yield* s.runPrompt("Earlier question ".repeat(700))
@@ -7071,7 +7082,7 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(2)
   })
 
-  scenario("caps an excessive provider retry-after delay at fifteen minutes", function* (s) {
+  scenario("caps an excessive provider retry-after delay at two minutes", function* (s) {
     yield* s.admit("Retry capped rate limit")
     yield* s.llm.push(Stream.fail(rateLimited(3_600_000)))
     yield* s.llm.push(TestLLM.text("Recovered", "retry-cap-success"))
@@ -7079,9 +7090,24 @@ describe("SessionRunnerLLM", () => {
     const scheduled = yield* subscribeRetries(s)
     const run = yield* s.resume.pipe(Effect.forkChild)
     yield* Queue.take(scheduled)
-    yield* TestClock.adjust("899999 millis")
+    yield* TestClock.adjust("119999 millis")
     expect(s.requests).toHaveLength(1)
     yield* TestClock.adjust("1 millis")
+    yield* Fiber.join(run)
+    expect(s.requests).toHaveLength(2)
+  })
+
+  scenario("ignores a network-scoped retry-after so the next attempt hops instead of waiting it out", function* (s) {
+    yield* s.admit("Retry network refusal")
+    yield* s.llm.push(Stream.fail(networkRefused(3_600_000)))
+    yield* s.llm.push(TestLLM.text("Recovered", "retry-network-success"))
+
+    const scheduled = yield* subscribeRetries(s)
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Queue.take(scheduled)
+    // The provider asked for an hour. A network refusal is answered by a hop, so the retry keeps the
+    // small schedule and fires within seconds, far short of the window it was told to wait.
+    yield* TestClock.adjust("60 seconds")
     yield* Fiber.join(run)
     expect(s.requests).toHaveLength(2)
   })

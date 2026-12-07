@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import { action } from "./updater-action"
-import { decodePolicy, updatesBlocked } from "./updater"
+import { HOP_REPO, decodePolicy, hopTagFromUrl, updatesBlocked } from "./updater"
 
 describe("updater", () => {
-  test("never installs a release over this build", () => {
+  test("only the hop channel updates, from the fork's own releases", () => {
+    // The test binary is not the hop channel, so the stock blocking still applies.
     expect(updatesBlocked).toBe(true)
+    expect(HOP_REPO).toBe("TkgJamuKeliling/opencode-hop")
+  })
+  test("reads the release tag from a GitHub releases URL", () => {
+    expect(hopTagFromUrl("https://github.com/TkgJamuKeliling/opencode-hop/releases/tag/v2.3.5")).toBe("2.3.5")
+    expect(hopTagFromUrl("https://github.com/x/y/releases/tag/2.4.0")).toBe("2.4.0")
+    expect(hopTagFromUrl("https://github.com/x/y/releases/latest")).toBeUndefined()
   })
   test("reads update policy from JSONC", () => {
     expect(decodePolicy('{ // preference\n "update": "notify",\n}')).toBe("notify")

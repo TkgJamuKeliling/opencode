@@ -85,6 +85,9 @@ export function useTuiApp() {
   return required(AppContext, "TuiAppProvider")
 }
 
+/** The user-facing build name. The hop build brands as `opencode-hop` so it is never mistaken for stock. */
+export const productName = (channel: string) => (channel === "hop" ? "opencode-hop" : "OpenCode")
+
 export function useTuiTerminalEnvironment() {
   return required(TerminalEnvironmentContext, "TuiTerminalEnvironmentProvider")
 }

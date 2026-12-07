@@ -11,7 +11,7 @@ import { RetainedImage } from "./retained-image"
 import { action, parseReleaseVersion, type Policy } from "./updater-action"
 import { errorMessage } from "../util/error"
 
-export const methods = ["curl", "npm", "pnpm", "bun", "yarn", "vp", "brew", "winget"] as const
+export const methods = ["hop", "curl", "npm", "pnpm", "bun", "yarn", "vp", "brew", "winget"] as const
 
 export type Method = (typeof methods)[number]
 export type RunResult = { readonly type: "available" | "installed"; readonly version: string }
@@ -49,6 +49,7 @@ const decodeManifestVersion = Schema.decodeUnknownOption(
 )
 
 const installNames: Record<Method, string> = {
+  hop: "The opencode-hop installer",
   curl: "The OpenCode installer",
   npm: "npm",
   pnpm: "pnpm",
@@ -58,6 +59,10 @@ const installNames: Record<Method, string> = {
   brew: "Homebrew",
   winget: "WinGet",
 }
+
+// A generic, user-facing message for any network failure reaching an update source. The raw cause
+// (getaddrinfo, TLS, HTTP) is kept on the error but never shown.
+const NETWORK_DETAIL = "Could not reach the update server. Check your connection and try again."
 
 const wingetPackage = "Anomaly.OpenCode"
 const wingetArgs = [
@@ -108,12 +113,21 @@ function resultDetail(result: { code: number; stdout: string; stderr: string }) 
   )
 }
 
-// TJK: stock releases replace the binary and remove every patch, so this build refuses to update itself.
+// TJK: only the `hop` build updates, and it updates from its own GitHub releases, never opencode.ai. Any other
+// channel would install a stock release that removes this fork's patches, so it stays blocked.
 // See TJK_MANIFEST.md#TJK-25.
-export const updatesBlocked = true
+export const HOP = OPENCODE_CHANNEL === "hop"
+export const HOP_REPO = "TkgJamuKeliling/opencode-hop"
+export const updatesBlocked = !HOP
 export const blockedMessage = "Updates are disabled in this build. Install a new build from TJK to upgrade."
 export const blockedError = () =>
   new UpgradeError({ title: "Update unavailable", detail: blockedMessage, retry: blockedMessage })
+
+/** The tag in a GitHub `/releases/tag/<tag>` URL, without the leading `v`. */
+export const hopTagFromUrl = (url: string) => {
+  const tag = /\/releases\/tag\/([^/?#]+)/.exec(url)?.[1]
+  return tag?.replace(/^v/, "")
+}
 
 export interface Interface {
   readonly run: (onInstall?: (version: string) => void) => Effect.Effect<RunResult | undefined>
@@ -259,6 +273,7 @@ const make = Effect.gen(function* () {
   })
 
   const method = Effect.fnUntraced(function* () {
+    if (HOP) return "hop"
     if (executable === curlBinary) return "curl"
     if (installedFormula) return "brew"
     if (installedWinget) return "winget"
@@ -292,6 +307,7 @@ const make = Effect.gen(function* () {
   })
 
   const removalCommand = (method: Method) => {
+    if (method === "hop") return undefined
     if (method === "winget") return ["winget", "uninstall", ...wingetArgs]
     if (method === "curl" || method === "brew" || !installedPackage) return undefined
     const commands = {
@@ -336,8 +352,8 @@ const make = Effect.gen(function* () {
       catch: (cause) =>
         new UpgradeError(
           {
-            title: "Could not check for OpenCode updates",
-            detail: errorDetail(cause),
+            title: "Could not check for updates",
+            detail: NETWORK_DETAIL,
             retry: "Check your network, then run opencode upgrade again.",
           },
           { cause },
@@ -357,8 +373,8 @@ const make = Effect.gen(function* () {
         catch: (cause) =>
           new UpgradeError(
             {
-              title: "Could not read the OpenCode update information",
-              detail: errorDetail(cause),
+              title: "Could not read the update information",
+              detail: NETWORK_DETAIL,
               retry: "Try again in a few minutes.",
             },
             { cause },
@@ -408,7 +424,11 @@ const make = Effect.gen(function* () {
   const latest = (selected?: Method) =>
     (selected ? Effect.succeed(selected) : method()).pipe(
       Effect.flatMap((method) =>
-        method === "winget" ? wingetVersion() : release(method).pipe(Effect.map((data) => data.version)),
+        method === "hop"
+          ? hopLatest()
+          : method === "winget"
+            ? wingetVersion()
+            : release(method).pipe(Effect.map((data) => data.version)),
       ),
     )
 
@@ -434,6 +454,82 @@ const make = Effect.gen(function* () {
     Effect.acquireRelease(fs.makeTempDirectory({ directory: global.cache, prefix }), (directory) =>
       fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
     )
+
+  const hopError = (title: string, detail: string, cause?: unknown) =>
+    new UpgradeError(
+      { title, detail, retry: "Check your network, then run opencode-hop upgrade again." },
+      cause === undefined ? undefined : { cause },
+    )
+
+  // TJK: the hop build updates from its own GitHub releases. GitHub's /releases/latest redirect carries the
+  // tag and is not rate limited like the API, which is only the fallback.
+  const hopLatest = Effect.fnUntraced(function* () {
+    const redirect = yield* Effect.tryPromise({
+      try: (signal) =>
+        fetch(`https://github.com/${HOP_REPO}/releases/latest`, {
+          method: "HEAD",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        }),
+      catch: (cause) => hopError("Could not check for updates", NETWORK_DETAIL, cause),
+    })
+    const tag = hopTagFromUrl(redirect.url)
+    if (tag) return tag
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        fetch(`https://api.github.com/repos/${HOP_REPO}/releases/latest`, {
+          headers: { accept: "application/vnd.github+json" },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        }),
+      catch: (cause) => hopError("Could not check for updates", NETWORK_DETAIL, cause),
+    })
+    if (!response.ok)
+      return yield* Effect.fail(
+        hopError("Could not check for updates", `The update server returned HTTP ${response.status}.`),
+      )
+    const data: { tag_name?: string } = yield* Effect.tryPromise({
+      try: () => response.json(),
+      catch: (cause) => hopError("Could not check for updates", NETWORK_DETAIL, cause),
+    })
+    if (typeof data?.tag_name !== "string")
+      return yield* Effect.fail(hopError("Could not check for updates", "The update server returned no release."))
+    return data.tag_name.replace(/^v/, "")
+  })
+
+  // The hop update downloads the release's install.sh and runs it, so verification, the macOS quarantine
+  // clear, PATH setup and the service stop/start all stay in the installer the user already trusts.
+  const installHop = Effect.fnUntraced(function* (input: string) {
+    if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
+    const tag = `v${input.trim().replace(/^v/, "")}`
+    const name = process.platform === "win32" ? "install.cmd" : "install.sh"
+    const url = `https://github.com/${HOP_REPO}/releases/download/${tag}/${name}`
+    const response = yield* Effect.tryPromise({
+      try: (signal) => fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) }),
+      catch: (cause) => hopError("Could not download the update", NETWORK_DETAIL, cause),
+    })
+    if (!response.ok)
+      return yield* Effect.fail(
+        hopError("Could not download the update", `The update server returned HTTP ${response.status} for ${tag}.`),
+      )
+    const script = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: (cause) => hopError("Could not download the update", "The update server sent an unreadable reply.", cause),
+    })
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const directory = yield* temporaryDirectory("hop-update-")
+        const file = path.join(directory, name)
+        yield* fs.writeFileString(file, script)
+        const command = process.platform === "win32" ? ["cmd", "/c", file, "--tag", tag] : ["sh", file, "--tag", tag]
+        const result = yield* exec(command, "5 minutes")
+        if (result.code !== 0)
+          return yield* Effect.fail(hopError("The opencode-hop installer failed", resultDetail(result)))
+      }),
+    ).pipe(
+      Effect.mapError((cause) =>
+        cause instanceof UpgradeError ? cause : hopError("Could not run the update", NETWORK_DETAIL, cause),
+      ),
+    )
+  })
 
   // On Windows the installer must delete or replace the running binary, which only works
   // while another link to it exists (see RetainedImage). Upgrades keep that link in the
@@ -488,7 +584,9 @@ const make = Effect.gen(function* () {
   }
 
   const upgrade = Effect.fnUntraced(function* (method: Method, input: string) {
-    // TJK: disabled, see TJK_MANIFEST.md#TJK-25
+    // TJK: the hop build updates through the release's own installer.
+    if (method === "hop") return yield* installHop(input)
+    // TJK: disabled on every other channel, see TJK_MANIFEST.md#TJK-25
     if (updatesBlocked) return yield* Effect.fail(blockedError())
     if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
     const version = input.trim().replace(/^v/, "")
@@ -502,7 +600,7 @@ const make = Effect.gen(function* () {
     if (installedPackage && packageName !== installedPackage && (method === "pnpm" || method === "yarn")) {
       return yield* Effect.fail(new Error(`Reinstall ${target} with ${method} to migrate from ${installedPackage}.`))
     }
-    const commands: Record<Exclude<Method, "bun" | "curl" | "brew" | "winget">, string[]> = {
+    const commands: Record<Exclude<Method, "hop" | "bun" | "curl" | "brew" | "winget">, string[]> = {
       // Keep the old package: uninstalling it can unlink the replacement command.
       npm: [
         npm,

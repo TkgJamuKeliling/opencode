@@ -2,8 +2,9 @@ export * as ModelRetry from "./model-retry.js"
 
 import { AIError } from "@opencode/ai/effect"
 import { Clock, Duration, Effect, Pull, Schedule } from "effect"
-// Registers the second key the fetch layer falls back to on a free-tier refusal.
-import "./tjk-lane.js"
+// Registers the second key the fetch layer falls back to on a free-tier refusal, and carries the
+// network-refusal test the retry policy reuses below.
+import { networkRefusal } from "./tjk-lane.js"
 
 interface Input {
   readonly cause: AIError
@@ -11,13 +12,20 @@ interface Input {
 }
 
 /** Bound provider-requested delays so a hostile or buggy retry-after cannot stall a call for hours. */
-const RETRY_AFTER_MAX = Duration.toMillis("15 minutes")
+const RETRY_AFTER_MAX = Duration.toMillis("2 minutes")
+
+// A network-scoped refusal (the kind tjk-lane answers with a warp hop) names a window for the
+// network this request already left. Waiting it out is pointless, and on a walled network it would
+// stall a call for the provider's window: the retry hops to a fresh egress instead.
+const networkScoped = (cause: AIError) =>
+  cause.reason._tag === "RateLimit" && networkRefusal(`${cause.reason.body ?? ""}\n${cause.reason.message}`)
 
 const retryAfter = (input: Input) => {
-  if (input.cause.reason._tag === "RateLimit" || input.cause.reason._tag === "ProviderInternal")
-    return input.cause.reason.retryAfterMs === undefined
-      ? undefined
-      : Math.min(input.cause.reason.retryAfterMs, RETRY_AFTER_MAX)
+  const reason = input.cause.reason
+  if (reason._tag === "RateLimit" || reason._tag === "ProviderInternal") {
+    if (networkScoped(input.cause)) return undefined
+    return reason.retryAfterMs === undefined ? undefined : Math.min(reason.retryAfterMs, RETRY_AFTER_MAX)
+  }
   return undefined
 }
 
@@ -139,6 +147,8 @@ export const policy = (onBlocked?: BlockedObserver) =>
           attempt,
           delay: Math.ceil(Duration.toMillis(duration)),
           retry: input.retry && timeouts <= MAX_TIMEOUT_RETRIES,
+          // A hop is about to move the egress, so the pause is worth naming.
+          ...(networkScoped(input.cause) ? { reason: "network" as const } : {}),
         }
       })
   })

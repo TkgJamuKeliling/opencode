@@ -27,7 +27,7 @@ export interface Decision {
   readonly attempt: number
   readonly delay: number
   /** Why the call is being repeated, when the caller should say so out loud. */
-  readonly reason?: "free-limit"
+  readonly reason?: "free-limit" | "network"
 }
 
 export const policy = (sessionID: SessionSchema.ID, onBlocked?: ModelRetry.BlockedObserver) =>
@@ -103,13 +103,27 @@ export const make = (bus: Bus.Interface, sessionID: SessionSchema.ID) =>
               placement: "footer",
             })
             .pipe(Effect.asVoid)
+        // A network refusal is answered by a hop, and the hop runs inside the next attempt, so this
+        // notice covers it too rather than only the short scheduled gap before it.
+        const hop = input.decision.reason === "network"
+        if (hop)
+          yield* bus
+            .publish(TuiEvent.ToastShow, {
+              title: "Network",
+              message: "Rotating network — retrying on a fresh connection.",
+              variant: "warning",
+              duration: Math.max(1, Math.ceil(input.decision.delay) + 20_000),
+              placement: "footer",
+            })
+            .pipe(Effect.asVoid)
         const clear = bus.publish(TuiEvent.ToastDismiss, {}).pipe(Effect.asVoid)
         // An interrupt (Esc) cuts this wait short and never reaches the line below, which used to leave
         // the notice sitting above an idle prompt. Clear it on the way out, however the wait ends.
         yield* Effect.sleep(Duration.millis(remaining)).pipe(Effect.onInterrupt(() => clear))
         // The warning only explains the pause. The retry starts now, so a notice from a failed hop
-        // must not sit above the prompt while the request is already running again.
-        yield* clear
+        // must not sit above the prompt while the request is already running again. A hop notice is
+        // the exception: the hop is what the retry is about to run, so it is left to expire.
+        if (!hop) yield* clear
       })
     return { decide, wait }
   })

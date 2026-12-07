@@ -4,6 +4,7 @@ import {
   HttpContext,
   ProviderInternalError,
   QuotaExceededError,
+  RateLimitError,
   TransportError,
 } from "@opencode/ai/effect"
 import { ModelRetry } from "@opencode/core/model-retry"
@@ -59,6 +60,16 @@ const freeLimit = (status?: number) =>
               headers: {},
             }),
           }),
+    }),
+  })
+
+// A refusal the lane answers with a warp hop: the body names a window for the network already left.
+const networkRefused = (retryAfterMs?: number) =>
+  new AIError({
+    reason: new RateLimitError({
+      message: "Rate limited",
+      body: JSON.stringify({ error: { code: "rate_limit_exceeded", message: "rate limit exceeded, try again in 1 hour" } }),
+      retryAfterMs,
     }),
   })
 
@@ -191,6 +202,16 @@ describe("ModelRetry.policy free limit", () => {
       expect(yield* policy({ cause: freeLimit(), retry: false })).toBeUndefined()
     }),
   )
+
+  it.effect("marks a network-scoped refusal so the runner can say it is hopping", () =>
+    Effect.gen(function* () {
+      const policy = yield* ModelRetry.policy()
+      const decision = yield* policy({ cause: networkRefused(3_600_000), retry: true })
+      expect(decision).toMatchObject({ retry: true, reason: "network" })
+      // An hour of retry-after is ignored: a hop answers the refusal, so the small schedule stands.
+      expect(decision!.delay).toBeLessThan(60_000)
+    }),
+  )
 })
 
 describe("SessionRunnerRetry.make", () => {
@@ -222,6 +243,37 @@ describe("SessionRunnerRetry.make", () => {
       expect(notice?.data["message"]).toContain("Free usage limit reached")
       // The retry starts on a clean prompt: the notice does not outlive the wait.
       expect(events.at(-1)?.type).toBe(TuiEvent.ToastDismiss.type)
+    }),
+  )
+
+  it.effect("announces a network hop in the footer and leaves the notice to expire past it", () =>
+    Effect.gen(function* () {
+      const events: Array<{ type: string; data: Record<string, unknown> }> = []
+      const bus = {
+        publish: (definition: { readonly type: string }, data: Record<string, unknown>) =>
+          Effect.sync(() => {
+            events.push({ type: definition.type, data })
+          }),
+      } as unknown as Bus.Interface
+      const retry = yield* SessionRunnerRetry.make(bus, SessionSchema.ID.make("ses_retry"))
+      const decision = yield* retry.decide(input(networkRefused(3_600_000)))
+      if (!decision.retry) throw new Error("expected the network refusal to be retried")
+      expect(decision.reason).toBe("network")
+      const fiber = yield* Effect.forkChild(
+        retry.wait({
+          decision,
+          error: toSessionError(networkRefused(3_600_000)),
+          assistantMessageID: SessionMessage.ID.make("msg_retry"),
+        }),
+        { startImmediately: true },
+      )
+      yield* TestClock.adjust(Duration.millis(decision.delay + 10))
+      yield* Fiber.join(fiber)
+      const notice = events.find((event) => event.type === TuiEvent.ToastShow.type)
+      expect(notice?.data["placement"]).toBe("footer")
+      expect(notice?.data["message"]).toContain("Rotating network")
+      // The hop runs inside the next attempt, so the notice is not cleared when the wait ends.
+      expect(events.at(-1)?.type).toBe(TuiEvent.ToastShow.type)
     }),
   )
 

@@ -609,6 +609,26 @@ ditolak. Ini meniru cara 9router stabil: pool akun besar digilir, tiap akun puny
 "many free accounts are sharing this network address" tetap dibaca sebagai limit **kunci** (bukan
 jaringan), jadi tidak pernah memicu hop WARP.
 
+**Penolakan jaringan vs kunci di lapisan retry (2026-12-07).** `tjk-lane.ts` sudah memisahkan
+penolakan agregator yang **jaringan**-nya habis dari yang **kunci**-nya habis (`networkRefusal`:
+body memuat `rate_limit_exceeded` + "next request/try again in" + jendela waktu), dan `fetchLayer`
+sudah menghop saat uji itu benar (`setFetchProxyFallback` → `TJKWarp.rotate`, ditunggu maksimum
+`HOP_AWAIT_MS = 20` detik). Yang bocor ke `model-retry.ts` adalah **sisa** panggilan ketika kolam
+kunci dan seluruh egress sudah gagal: error 429 itu tetap membawa `retry-after` milik jaringan yang
+sudah ditinggalkan, sehingga tiap jeda retry menunggu sampai `RETRY_AFTER_MAX` dikali 10 percobaan.
+
+- `model-retry.ts` sekarang memakai uji `networkRefusal` yang sama (`networkScoped`): bila penolakan
+  itu jaringan, `retry-after` **diabaikan** dan panggilan diulang dengan jadwal kecil (2s→10s, ~84
+  detik total). Percobaan berikutnya memicu hop baru di `fetchLayer`, jadi mencari jaringan segar
+  terbukti lebih murah daripada menunggu jendela jaringan lama.
+- `RETRY_AFTER_MAX` diturunkan dari 15 menit ke **2 menit**, jaring pengaman bagi penolakan lain yang
+  memang menghormati `retry-after`.
+- `SessionRunnerRetry.make` menerbitkan `tui.toast.show` `placement: "footer"`
+  ("Rotating network — retrying on a fresh connection.") saat reason-nya jaringan, dan **tidak**
+  menghapusnya di akhir jeda karena hop berjalan di dalam percobaan berikutnya (`duration` dibiarkan
+  kedaluwarsa sendiri). Ini khusus jalur jaringan; jalur free-limit Console tetap tanpa pengumuman
+  hop (lihat koreksi 2026-11-24 di atas).
+
 ---
 
 ### TJK-29 — `packages/core/src/codemode/fetch.ts`

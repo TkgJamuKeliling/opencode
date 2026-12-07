@@ -46,6 +46,7 @@ import {
   useTuiStartup,
   useTuiTerminalEnvironment,
   type TuiApp,
+  productName,
 } from "./context/runtime"
 import { DialogProvider, useDialog } from "./ui/dialog"
 import { DialogIntegration } from "./component/dialog-integration"
@@ -491,7 +492,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   yield* Effect.sync(() => {
     if (result.reason !== undefined)
       process.stderr.write((cliErrorMessage(result.reason) ?? errorFormat(result.reason)) + "\n")
-    const text = epilogue({ session: result.session, updatedVersion: result.updatedVersion })
+    const text = epilogue({
+      session: result.session,
+      updatedVersion: result.updatedVersion,
+      product: productName(input.app.channel),
+    })
     if (text) process.stdout.write(text + "\n")
   })
 })
@@ -1108,7 +1113,7 @@ function App() {
         ? [
             {
               name: "opencode.update",
-              title: "Update OpenCode",
+              title: `Update ${productName(app.channel)}`,
               slash: { name: "update" },
               run: () => updater.open?.("manual"),
               category: "System",
