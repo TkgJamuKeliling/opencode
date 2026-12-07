@@ -237,6 +237,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               produce(existing, (draft) => {
                 draft.agent = event.data.agent
                 draft.model = castDraft(event.data.model)
+                draft.selection = event.data.selection === undefined ? undefined : castDraft(event.data.selection)
                 draft.retry = undefined
                 draft.error = undefined
                 draft.finish = undefined
@@ -269,6 +270,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               type: "assistant",
               agent: event.data.agent,
               model: event.data.model,
+              selection: event.data.selection,
               metadata: event.metadata,
               time: { created: DateTime.makeUnsafe(event.data.started) },
               content: [],

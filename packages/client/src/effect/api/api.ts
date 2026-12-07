@@ -985,6 +985,7 @@ export type ExperimentalSessionLogOutput =
             readonly assistantMessageID: SessionMessage.ID
             readonly agent: Agent.ID
             readonly model: Model.Ref
+            readonly selection?: Model.Ref | undefined
             readonly snapshot?: Snapshot.ID | undefined
             readonly started: number
           }

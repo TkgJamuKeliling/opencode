@@ -10,6 +10,7 @@ import {
 } from "@opencode/ai/effect"
 import { Api } from "@opencode/ai/internal"
 import type { Agent } from "@opencode/schema/agent"
+import type { Model } from "@opencode/schema/model"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
@@ -57,6 +58,8 @@ interface Input {
   readonly assistantMessageID: SessionMessage.ID
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
+  /** The model the user selected, when it differs from `model` (a combo member answers under its own identity). */
+  readonly selection?: Model.Ref
   readonly prepared: Omit<SessionModelRequest.Prepared, "event">
   /** Set when this attempt runs because an earlier one in the step scheduled a retry. */
   readonly retryAttempt?: number
@@ -107,6 +110,7 @@ export const make = Effect.gen(function* () {
       agent: input.agent,
       model: input.model.ref,
       providerMetadataKey,
+      selection: input.selection,
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
       started,
     })

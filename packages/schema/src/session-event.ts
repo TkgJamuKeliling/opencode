@@ -339,6 +339,8 @@ export namespace Step {
       assistantMessageID: SessionMessage.ID,
       agent: Agent.ID,
       model: Model.Ref,
+      /** The model the user selected, set only when it differs from `model` (a combo reports the member that ran). */
+      selection: Model.Ref.pipe(optional),
       snapshot: Snapshot.ID.pipe(optional),
       /** Request dispatch time, before waiting for provider output. */
       started: NonNegativeInt,

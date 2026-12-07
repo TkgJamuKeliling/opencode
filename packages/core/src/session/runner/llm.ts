@@ -293,6 +293,9 @@ const layer = Layer.effect(
         // tool set and the context cap all belong to the member that answers, not to the combo name.
         const attemptMember = (model: SessionContext.Loaded["model"]) =>
           Effect.gen(function* () {
+            // A combo answers under a member's own identity, so record the model the user picked alongside it and
+            // let the UI show both. Any other model is its own selection.
+            const selection = loaded.model.ref.providerID === COMBO ? loaded.model.ref : undefined
             const transcript = SessionModelRequest.baseTranscript({
               agent: loaded.agent.info,
               model,
@@ -338,6 +341,7 @@ const layer = Layer.effect(
                 assistantMessageID,
                 agent: loaded.agent.id,
                 model,
+                selection,
                 prepared: {
                   ...prepared,
                   // A tool call can arrive during a reload; its permission check reads the session's agent.

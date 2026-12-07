@@ -1107,6 +1107,22 @@ describe("SessionRunnerLLM", () => {
     expect(yield* recordedEventTypes(sessionID)).not.toContain("session.retry.scheduled.1")
   })
 
+  scenario("records the selected combo alongside the member that answered", function* (s) {
+    s.currentModel = comboModel
+    s.modelResolverHook = resolveComboMember
+    yield* s.admit("Answer with the combo")
+    yield* s.llm.push(TestLLM.text("Answered by one", "combo-one"))
+
+    yield* s.resume
+
+    const assistant = (yield* s.context).filter((message) => message.type === "assistant").at(-1)
+    // The member owns the request identity, and the selection carries the combo the user picked.
+    expect(assistant).toMatchObject({
+      model: { providerID: "fake", id: "one" },
+      selection: { providerID: "combo", id: "duo" },
+    })
+  })
+
   scenario("keeps the first combo member once it has streamed output", function* (s) {
     s.currentModel = comboModel
     s.modelResolverHook = resolveComboMember

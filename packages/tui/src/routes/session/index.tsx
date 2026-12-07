@@ -2194,6 +2194,16 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
         .find((model) => model.providerID === props.message.model.providerID && model.id === props.message.model.id)
         ?.name ?? `${props.message.model.providerID}/${props.message.model.id}`,
   )
+  // A combo answers under a member's identity, so the message carries the model the user picked too. Show the
+  // selection before the member, and only when it names a different model.
+  const selection = createMemo(() => {
+    const ref = props.message.selection
+    if (!ref) return undefined
+    const name =
+      ctx.models().find((model) => model.providerID === ref.providerID && model.id === ref.id)?.name ??
+      `${ref.providerID}/${ref.id}`
+    return name === model() ? undefined : name
+  })
   const messages = createMemo(() => data.session.message.list(ctx.sessionID))
   const turn = () => ({ index: ctx.messageIndex(props.message.id), legacy: ctx.legacyTurns() })
   const duration = createMemo(() => SessionTurn.duration(messages(), props.message, turn()))
@@ -2223,7 +2233,10 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
             {Locale.titlecase(props.message.agent)}
           </span>
           <Show when={ctx.terminal.width >= 28}>
-            <span style={{ fg: theme.text.muted }}> · {model()}</span>
+            <span style={{ fg: theme.text.muted }}>
+              {" · "}
+              {selection() ? `${selection()} · ${model()}` : model()}
+            </span>
           </Show>
           <Show when={duration() && (ctx.terminal.width < 28 || ctx.terminal.width >= 36)}>
             <span style={{ fg: theme.text.muted }}> · {Locale.duration(duration())}</span>

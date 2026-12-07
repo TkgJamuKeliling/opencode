@@ -46,15 +46,20 @@ describe("updater", () => {
     expect(action("1.2.3", "1.2.3", "notify")).toBe("none")
   })
 
-  test("reports when latest is lower (rollback)", () => {
-    expect(action("1.2.4", "1.2.3", "notify")).toBe("notify")
+  test("never offers a release older than the running build", () => {
+    expect(action("1.2.4", "1.2.3", "notify")).toBe("none")
+    // The reported bug: a 2.4.5 build must not be told to install the newest 2.3.5 tag.
+    expect(action("2.4.5", "2.3.5", "notify")).toBe("none")
+    expect(action("2.4.5", "2.3.5", "auto")).toBe("none")
+    // A prerelease ranks below its own release, so it is not an upgrade.
+    expect(action("1.2.3", "1.2.3-rc.1", "notify")).toBe("none")
   })
 
   test("accepts strict release version variants", () => {
     expect(action("v1.2.3", " 1.2.4\n", "notify")).toBe("notify")
     expect(action("1.2.3-alpha.1", "1.2.3-alpha.2", "notify")).toBe("notify")
     expect(action("0.0.0-dev-17403", "0.0.0-dev-17403.2", "notify")).toBe("notify")
-    expect(action("0.0.0-next-17403", "0.0.0-beta-17404", "notify")).toBe("notify")
+    expect(action("0.0.0-beta-17404", "0.0.0-next-17403", "notify")).toBe("notify")
     expect(action("1.2.3+old", "1.2.3+new", "notify")).toBe("none")
     expect(action("v1.2.3+old", "1.2.3", "notify")).toBe("none")
   })
